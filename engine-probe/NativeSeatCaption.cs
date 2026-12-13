@@ -33,13 +33,14 @@ internal sealed class NativeSeatCaption
         background.raycastTarget = false;
         caption = new GameObject("Chosen faction").AddComponent<TextMeshProUGUI>();
         caption.rectTransform.SetParent(strip.transform, false);
-        caption.rectTransform.sizeDelta = new Vector2(307, 68);
+        caption.rectTransform.sizeDelta = new Vector2(307, 55);
         caption.font = view.GetComponentsInChildren<TMP_Text>(true).First(text => text.name == "Type Title").font;
         caption.color = NativeMenuView.Cream;
         caption.alignment = TextAlignmentOptions.Center;
         caption.enableAutoSizing = true;
-        caption.fontSizeMin = 24;
+        caption.fontSizeMin = 22;
         caption.fontSizeMax = 32;
+        caption.lineSpacing = -4;
         caption.raycastTarget = false;
         Refresh();
     }

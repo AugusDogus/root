@@ -28,6 +28,7 @@ internal sealed class NativeOnlineSetupFlow
     private ConfigureOnlineGamePromptBehaviour? view;
     private CanvasGroup? loading;
     private NativeSeatCaption[] captions = Array.Empty<NativeSeatCaption>();
+    public ConfigureGamePrompt? Current => view != null && prompt is { SceneLoaded: true, Resolved: false } ? prompt : null;
 
     public NativeOnlineSetupFlow(Action<Networking.lobby.CreateLobbyGame> configured, Action cancelled)
     { this.configured = configured; this.cancelled = cancelled; }

@@ -56,6 +56,7 @@ internal static class NativeUiAuditProbe
             platform = dwd.core.platformdependent.PlatformUtil.CurrentPlatformAsString,
             simulatedInvitations = HostTable.TestDirectory,
             setup = Setup(),
+            lobbyFactions = PrivateClient.Active?.PendingLobby is not null ? PrivateClient.Active.Setup.Factions : null,
             waitingRoom = Object.FindObjectOfType<tuber.client.menus.prompts.WaitingForPlayersPromptBehaviour>() != null,
             setupScene = Object.FindObjectOfType<tuber.client.menus.prompts.ConfigureGameScenePromptBehaviour>() != null,
             landingPrompts = Object.FindObjectsOfType<tuber.client.menus.prompts.LandingPromptBehaviour>()
@@ -73,6 +74,7 @@ internal static class NativeUiAuditProbe
             menuButtons = buttons.Select(button => new { button.name, bounds = Button(button) }).ToArray(),
             menuLabels = menu?.GetComponentsInChildren<TMPro.TMP_Text>().Select(label => new
             {
+                faction = label.name == "Lineup faction" ? label.text : null,
                 label.fontSize, label.isTextOverflowing, label.isTextTruncated, label.textInfo.lineCount,
                 bounds = Rectangle(label.rectTransform)
             }).ToArray(),
@@ -182,6 +184,7 @@ internal static class NativeUiAuditProbe
                 return new
                 {
                     controller = slot.GetOne<tuber.client.data.PlayerTypeData>().Type.ToString(),
+                    factionId = (int?)NativeSeatCaption.Read(slot.GetOne<tuber.client.match.data.FactionData>()),
                     faction = slot.GetOne<tuber.client.match.data.FactionData>().ToString(),
                     allowed = slot.GetOne<tuber.client.match.data.AllowedRandomFactionsData>().AllowedFactions.Select(faction => (int)faction).ToArray(),
                     locks.FactionLocked, locks.PlayerTypeLocked,

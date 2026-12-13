@@ -118,6 +118,17 @@ internal sealed class NativeMenuView
         image.raycastTarget = false;
     }
 
+    public void Faction(int id, float x, float y, float size)
+    {
+        var kind = id switch
+        {
+            0 => "Marq", 1 => "Eyrie", 2 => "Alli", 3 or 5 => "Vaga", 6 => "Liz",
+            7 => "Riv", 8 => "Duchy", 9 => "Corvid", 10 => "MechMarq", 11 => "ElectricEyrie",
+            12 => "AutoAlli", 13 => "VagaBot", 14 => "Hundreds", 15 => "Keepers", _ => null
+        };
+        Icon(kind is null ? "S_icon_PlayerIcon" : $"S_icon_{kind}_Head", x, y, size);
+    }
+
     public enum Face { Body, Bold, Title }
     public TMP_Text Text(string value, float x, float y, float width, float height, float size,
         TextAlignmentOptions alignment = TextAlignmentOptions.Center, Face face = Face.Body, Color? color = null, bool right = false)

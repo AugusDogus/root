@@ -114,7 +114,7 @@ class Playtest:
                       labels=state.get('menuLabels'),
                       controls=[{key: value for key, value in button['bounds'].items() if key != 'topHit'}
                                 for button in state['menuButtons']])
-        if state.get('setup') and not state['matchControls']:
+        if state.get('setup') and (not state['matchControls'] or state['matchControls'] == ['Lineup']):
             record['errors'].extend(setup_errors(state['setup'], height))
         self.records.append(record)
         atomic_json(self.directory / 'layout.json', self.records)
@@ -204,6 +204,70 @@ class Playtest:
         assert not home['setupScene'] and any(prompt['ready'] and prompt['visible'] for prompt in home['landingPrompts']), (
             'Returning to Home showed the old setup instead of the landing scene')
 
+    def lineup(self):
+        def preview():
+            choices = [label['faction'] for label in self.window.state()['menuLabels'] if label.get('faction')]
+            assert len(choices) == 6, choices
+            return choices
+
+        self.window.click_menu('Host a game')
+        self.wait('setup')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsReset')
+        self.measure('setup-before-lineup')
+        initial = self.window.state()['setup']['slots']
+        assert all(slot['controller'] == 'Human' for slot in initial)
+        self.window.click_menu('Lineup')
+        self.wait('lineup')
+        self.measure('lineup-guest')
+        assert preview()[1:] == ['Friend chooses'] * 5
+        self.window.click_menu('Switch 5')
+        self.measure('lineup-mixed')
+        assert [i for i, faction in enumerate(preview()) if faction != 'Friend chooses'] == [0, 4]
+        self.window.click_menu('Switch 5')
+        self.window.click_menu('Fill open seats with AI')
+        self.measure('lineup-full')
+        chosen = preview()
+        self.window.click_menu('Keep 3')
+        self.measure('lineup-locked')
+        assert 'Unlock 3' in self.window.state()['matchControls'] and preview() == chosen
+        self.window.click_menu('Shuffle')
+        self.measure('lineup-rerolled')
+        rolled = preview()
+        assert rolled[2] == chosen[2] and set(rolled) != set(chosen)
+        self.window.click_menu('Unlock 3')
+        self.measure('lineup-unlocked')
+        assert 'Keep 3' in self.window.state()['matchControls'] and preview() == rolled
+        self.window.click_menu('Cancel')
+        self.wait('setup')
+        self.measure('lineup-cancelled')
+        assert all(slot['controller'] == 'Human' and slot['faction'] == 'FactionData: Invalid'
+                   for slot in self.window.state()['setup']['slots']), 'Cancel applied a preview'
+        self.window.click_menu('Lineup')
+        self.wait('lineup')
+        self.window.click_menu('Fill open seats with AI')
+        self.window.click_menu('Use lineup')
+        self.wait('setup')
+        self.measure('lineup-applied')
+        after = self.window.state()['setup']['slots']
+        assert [slot['controller'] for slot in after] == ['Human'] + ['CPU'] * 5
+        assert len({slot['faction'] for slot in after}) == 6 and not any(
+            slot['faction'] == 'FactionData: Invalid' for slot in after)
+        self.window.click_menu('Lineup')
+        self.wait('lineup')
+        self.measure('lineup-preserved')
+        controls = self.window.state()['matchControls']
+        assert 'Shuffle' not in controls and all(f'Unlock {index}' in controls for index in range(1, 7))
+        self.window.click_menu('Cancel')
+        self.wait('setup')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtons')
+        self.log.wait('private lineup lobby', lambda: self.window.state().get('waitingRoom') and self.session.endpoint,
+                      timeout=120)
+        self.window.wait_frame(self.window.state()['frame'] + 12)
+        self.measure('lineup-in-lobby')
+        assert 'Invite friends' not in self.window.state()['matchControls']
+        assert self.window.state()['lobbyFactions'] == [slot['factionId'] for slot in after], (
+            'Private lobby changed the host or AI selections')
+
     def saves(self):
         # Force paging without touching existing matches or moving their directory.
         folder = self.session.lab / 'saves'
@@ -245,7 +309,7 @@ class Playtest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('journey', choices=['menus', 'saves', 'setup'])
+    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup'])
     args = parser.parse_args()
     require_test_budget()
     os.umask(0o077)
@@ -257,6 +321,8 @@ def main():
             playtest.saves()
         elif args.journey == 'setup':
             playtest.setup()
+        elif args.journey == 'lineup':
+            playtest.lineup()
         playtest.report()
 
 

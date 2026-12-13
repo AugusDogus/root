@@ -9,6 +9,7 @@ void Reject(Action action, string detail)
     throw new Exception(detail);
 }
 MatchSetupTests.Run();
+LineupTests.Run();
 SeatHistoryTests.Run();
 AuthorityWireTests.Run();
 RecoveryTests.Run();

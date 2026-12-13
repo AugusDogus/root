@@ -18,6 +18,7 @@
     <Compile Include="../../engine-probe/MatchConnection.cs" Link="MatchConnection.cs" />
     <Compile Include="../../engine-probe/MatchLobby.cs" Link="MatchLobby.cs" />
     <Compile Include="../../engine-probe/MatchSetup.cs" Link="MatchSetup.cs" />
+    <Compile Include="../../engine-probe/LineupPlanner.cs" Link="LineupPlanner.cs" />
     <Compile Include="../../engine-probe/SteamFrames.cs" Link="SteamFrames.cs" />
     <Compile Include="../../engine-probe/SteamInvitation.cs" Link="SteamInvitation.cs" />
     <Compile Include="../../engine-probe/SteamFriend.cs" Link="SteamFriend.cs" />

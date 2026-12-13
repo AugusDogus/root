@@ -171,7 +171,6 @@ internal sealed class NativeMenu
 
     private void ShowSetup()
     {
-        Begin(false, "setup");
         // Root animates the outgoing menu after the setup UI has appeared.
         // Suppress only its graphics and leave its prompt lifecycle intact.
         if (landing != null)
@@ -180,6 +179,17 @@ internal sealed class NativeMenu
             foreach (var graphic in hiddenLanding) graphic.enabled = false;
         }
         setupMenu.Show();
+        SetupToolbar();
+    }
+
+    internal void SetupToolbar()
+    {
+        Begin(false, "setup");
+        View.Button("Lineup", -303, 33, 270, 70, () =>
+        {
+            if (setupMenu.Current is { } prompt) new NativeLineupMenu(this).Open(prompt);
+        }, icon: "S_icon_RandomFactions", right: true);
+        UpdateToolbarVisibility();
     }
 
     private void RestoreLanding()
@@ -239,15 +249,21 @@ internal sealed class NativeMenu
 
     private void UpdateToolbarVisibility()
     {
-        if (Screen != "playing" || View.Page is not { } page) return;
+        if (Screen is not ("playing" or "setup" or "lobby") || View.Page is not { } page) return;
+        if (Screen == "setup" && setupMenu.Current is null)
+        {
+            if (page.activeSelf) page.SetActive(false);
+            return;
+        }
         // Root's prompt scopes include selection, combat, information, settings,
         // and loading curtains. Keep private controls out of all those overlays.
+        var minimum = Screen == "playing" ? TuberModalScope.PlaymatShop : TuberModalScope.MenusModals;
         var covered = Object.FindObjectsOfType<TuberPrompter>().Any(prompter =>
         {
             if (!prompter.IsPrompting) return false;
             var scopes = prompter.GetScopes();
             for (var index = 0; index < scopes.Count; index++)
-                if (scopes[index] >= TuberModalScope.PlaymatShop) return true;
+                if (scopes[index] >= minimum) return true;
             return false;
         });
         if (page.activeSelf == covered) page.SetActive(!covered);

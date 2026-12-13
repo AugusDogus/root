@@ -20,22 +20,16 @@ internal sealed class SteamHost : IDisposable
     private readonly SteamSockets sockets;
     private readonly uint listener;
     private readonly int authorityPort;
-    private readonly string[] tokens;
+    private readonly SteamSeats seats;
     private readonly string[] authorityTokens;
     private readonly Func<ulong, string>? names;
-    private readonly HashSet<int> humanSeats;
     private readonly Dictionary<uint, Peer> peers = new();
-    private readonly Dictionary<int, ulong> seatOwners = new();
     private readonly List<(int? Seat, Task<byte[]> Task)> retiring = new();
-    public ulong? Owner(int seat) => seatOwners.TryGetValue(seat - 1, out var owner) ? owner : null;
-    public bool Connected(int seat) => peers.Values.Any(peer => peer.Seat == seat - 1);
-    public bool ReleaseSeat(int seat)
-    {
-        if (!humanSeats.Contains(seat) || Connected(seat) || retiring.Any(item => item.Seat == seat - 1 && !item.Task.IsCompleted)) return false;
-        seatOwners.Remove(seat - 1);
-        tokens[seat - 1] = Guid.NewGuid().ToString("N");
-        return true;
-    }
+    public ulong? Owner(int seat) => seats.Owner(seat);
+    public bool HasJoined(int seat) => seats.HasJoined(seat);
+    public bool Connected(int seat) => peers.Values.Any(peer => peer.Seat == seat);
+    public bool ReleaseSeat(int seat) => !Connected(seat) &&
+        !retiring.Any(item => item.Seat == seat && !item.Task.IsCompleted) && seats.Release(seat);
     public int VirtualPort { get; }
     public ulong Identity => sockets.Self;
     public int AuthenticatedPeers => peers.Values.Count(peer => peer.Seat is not null);
@@ -49,27 +43,22 @@ internal sealed class SteamHost : IDisposable
             throw new InvalidDataException("Invalid private Steam host configuration.");
         this.api = api;
         authorityPort = port;
-        this.tokens = tokens.ToArray();
+        seats = new SteamSeats(tokens, humanSeats ?? Enumerable.Range(2, 5));
         authorityTokens = tokens.ToArray();
         this.names = names;
-        this.humanSeats = (humanSeats ?? Enumerable.Range(2, 5).ToArray()).ToHashSet();
         sockets = new(api);
         VirtualPort = Random.Shared.Next(100, 1000);
         try { listener = sockets.ListenOn(VirtualPort); }
         catch { sockets.Dispose(); throw; }
     }
-    public SteamInvitation Invitation(int seat)
+    public SteamInvitation Invitation(int seat) => new(Identity, VirtualPort, seat, seats.Token(seat));
+
+    public InviteOutcome Invite(int seat, ulong recipient, Func<ulong, SteamInvitation, bool> send)
     {
-        if (seat is < 2 or > 6 || !humanSeats.Contains(seat)) throw new ArgumentOutOfRangeException(nameof(seat));
-        return new(Identity, VirtualPort, seat, tokens[seat - 1]);
+        if (Connected(seat)) return InviteOutcome.Occupied;
+        return seats.Invite(seat, recipient, () => send(recipient, Invitation(seat)));
     }
-    public bool AssignInvitation(int seat, ulong recipient)
-    {
-        if (seat is < 2 or > 6 || recipient == 0 || !humanSeats.Contains(seat)) return false;
-        if (seatOwners.TryGetValue(seat - 1, out var owner) && owner != recipient) return false;
-        seatOwners[seat - 1] = recipient;
-        return true;
-    }
+
     public void Tick()
     {
         retiring.RemoveAll(item => item.Task.IsCompleted);
@@ -112,18 +101,20 @@ internal sealed class SteamHost : IDisposable
             !request.TryGetProperty("token", out var token) || token.ValueKind != JsonValueKind.String ||
             !request.TryGetProperty("op", out var op) || op.ValueKind != JsonValueKind.String || op.GetString() == "shutdown")
             throw new InvalidDataException("Invalid private Steam request.");
-        var seat = Array.IndexOf(tokens, token.GetString());
-        if (seat is < 1 or > 5 || !humanSeats.Contains(seat + 1) || (peer.Seat is { } assigned && assigned != seat) ||
-            (seatOwners.TryGetValue(seat, out var owner) && owner != peer.Identity) ||
+        if (seats.Find(token.GetString(), peer.Identity) is not { } seat ||
+            (peer.Seat is { } assigned && assigned != seat) ||
             peers.Values.Any(other => other != peer && other.Seat == seat) ||
             (peer.Seat is null && op.GetString() != "join"))
             throw new InvalidDataException("Steam seat authentication failed.");
-        peer.Seat = seat;
-        seatOwners[seat] = peer.Identity;
+        if (peer.Seat is null)
+        {
+            seats.MarkJoined(seat, peer.Identity);
+            peer.Seat = seat;
+        }
         peer.LastId = message.Id;
         peer.Channel.ResetDeadline();
         var forwarded = request.Deserialize<Dictionary<string, JsonElement>>() ?? throw new InvalidDataException("Invalid request.");
-        forwarded["token"] = JsonSerializer.SerializeToElement(authorityTokens[seat]);
+        forwarded["token"] = JsonSerializer.SerializeToElement(authorityTokens[seat - 1]);
         if (op.GetString() == "join" && names is not null)
             forwarded["name"] = JsonSerializer.SerializeToElement(MatchLobby.CleanName(names(peer.Identity)));
         var body = JsonSerializer.SerializeToUtf8Bytes(forwarded);

@@ -105,7 +105,10 @@ internal sealed class SteamTransportProbe : IDisposable
         if (rejectionStage == 3)
         {
             botHost = new(api, authorityPort, tokens, new[] { 2, 3, 4, 5 });
-            if (botHost.AssignInvitation(6, host.Identity)) throw new InvalidDataException("Bot seat accepted an invitation assignment.");
+            if (botHost.Invite(6, host.Identity, (_, _) => true) != InviteOutcome.Unavailable)
+                throw new InvalidDataException("Bot seat accepted an invitation assignment.");
+            if (botHost.Invite(2, host.Identity, (_, _) => false) != InviteOutcome.Failed || botHost.Owner(2) is not null)
+                throw new InvalidDataException("Failed invitation blocked an open seat.");
             try { botHost.Invitation(6); throw new InvalidDataException("Bot seat exposed an invitation."); }
             catch (ArgumentOutOfRangeException) { }
             var botInvitation = new SteamInvitation(botHost.Identity, botHost.VirtualPort, 6, tokens[5]);

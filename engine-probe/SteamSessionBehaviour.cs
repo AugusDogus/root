@@ -208,8 +208,14 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
     private string SendInvitation(int seat, ulong friend)
     {
         if (host is null || invitations is null) return "The host is not ready. Close Root and reopen the launcher.";
-        if (!host.AssignInvitation(seat, friend)) return "This faction is already assigned to another friend. Choose another faction.";
-        return invitations.Send(friend, host.Invitation(seat)) ? "Invitation sent." : "Steam could not send the invitation. Check Steam and try again.";
+        return host.Invite(seat, friend, invitations.Send) switch
+        {
+            InviteOutcome.Sent => "Invitation sent. Your friend can join through Steam.",
+            InviteOutcome.Failed => "Steam could not send the invitation. Check Steam and try again. No seat assignments changed.",
+            InviteOutcome.AlreadyInvited => "That friend already has another seat at this table. Choose a different friend.",
+            InviteOutcome.Occupied => "This seat is already taken. Choose an open seat or reassign a disconnected player.",
+            _ => "This seat is no longer available. Return to your table and check the other seats."
+        };
     }
     public void OnGUI()
     {
@@ -236,9 +242,7 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
             var friend = friends[index];
             if (GUI.Button(new Rect(0, index * 36, 560, 32), $"Invite {friend.Name} to seat {inviteSeat}"))
             {
-                if (!host.AssignInvitation(inviteSeat, friend.Id)) message = "Seat belongs to another friend. Resume the host to reset assignments.";
-                else message = invitations?.Send(friend.Id, host.Invitation(inviteSeat)) == true
-                    ? "Invitation sent." : "Steam did not send the invitation. Check Steam and retry.";
+                message = SendInvitation(inviteSeat, friend.Id);
             }
         }
         GUI.EndScrollView();

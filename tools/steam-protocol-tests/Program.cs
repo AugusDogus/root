@@ -13,6 +13,7 @@ SeatHistoryTests.Run();
 AuthorityWireTests.Run();
 RecoveryTests.Run();
 LobbyTests.Run();
+SteamSeatTests.Run();
 ChatTests.Run();
 HostClockTests.Run();
 PrivateSessionTests.Run();

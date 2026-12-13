@@ -25,13 +25,17 @@ from test_budget import require_test_budget
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seed', type=int, default=12345)
-    parser.add_argument('--steps', type=int, default=1500)
+    parser.add_argument('--steps', type=int, default=1500, help='Maximum decisions before requiring victory')
     parser.add_argument('--restart-at', type=int, help='Autosave, crash the native host at this decision, and resume')
     parser.add_argument('--resume-checkpoint', type=Path, help='Play a private copy of an existing test checkpoint')
     parser.add_argument('--exercise-undo', action='store_true', help='Submit each offered Undo prompt once per seat, then continue to victory')
     parser.add_argument('--cancel-movement', action='store_true', help='Cancel a real destination choice and retry the original move')
     parser.add_argument('--alliance-actions', action='store_true', help='Stop after recruiting, organizing, and undoing Organize through the authority')
     args = parser.parse_args()
+    if args.steps < 1:
+        parser.error('Run at least one decision.')
+    if args.restart_at is not None and not 0 < args.restart_at < args.steps:
+        parser.error('Restart after a decision and before the decision limit.')
     if args.cancel_movement and (args.exercise_undo or args.alliance_actions):
         parser.error('Run the focused movement check separately from Undo and Alliance tests.')
     require_test_budget()
@@ -49,8 +53,6 @@ def main():
     started = time.time()
     checkpoint = None
     extra = {}
-    if args.restart_at is not None:
-        assert 0 < args.restart_at < args.steps
     if args.resume_checkpoint or args.restart_at is not None:
         # The host autosaves during play. Keep both its save and recovery
         # evidence in this run, away from the original reproduction.
@@ -91,7 +93,9 @@ def main():
             previous_prompt = None
             previous_move = None
             repeated = 0
-            for step in range(args.steps):
+            # The host sends standings on the poll following the winning
+            # move. Even the last permitted decision needs that poll.
+            for step in range(args.steps + 1):
                 if step == args.restart_at:
                     process, endpoint = crash_and_resume(PROJECT, process, endpoint, checkpoint, log)
                     join_seats()
@@ -140,12 +144,18 @@ def main():
                         assert all(exchange(endpoint, {'op': 'join', 'token': token})['gameOver'] for token in endpoint['tokens'])
                         result.setdefault('recovery', {})['finishedMatchRestored'] = True
                     break
-                if step % 100 == 0:
-                    privacy_checks.append({'step': step, **check_private_snapshots(endpoint)})
                 active = [(seat, selection) for seat, selection in enumerate(selections) if selection is not None]
                 if not active:
                     (output / 'terminal-replies.json').write_text(json.dumps(replies, indent=2))
                 assert active, 'No pending selection before game over'
+                if step == args.steps:
+                    result['atLimit'] = {
+                        'scores': [player['score'] for player in replies[0]['roster']],
+                        'pendingSeats': [seat + 1 for seat, _ in active],
+                    }
+                    break
+                if step % 100 == 0:
+                    privacy_checks.append({'step': step, **check_private_snapshots(endpoint)})
                 seat, selection = active[0]
                 prompt = (seat, selection['value']['prompt']['id'])
                 repeated = repeated + 1 if prompt == previous_prompt else 1

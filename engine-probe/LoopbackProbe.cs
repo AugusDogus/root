@@ -141,7 +141,7 @@ internal static class LoopbackProbe
     private static object Handle(HostedMatch host, int seat, string op, JsonElement request)
     {
         if (!host.IsHumanSeat(seat)) return Error("BotSeat");
-        if (op is "lobby-start" or "lobby-metadata" or "lobby-join" or "lobby-leave") return Error("LobbyAlreadyStarted");
+        if (op is "lobby-start" or "lobby-metadata" or "lobby-join" or "lobby-leave" or "lobby-release") return Error("LobbyAlreadyStarted");
         host.Lobby.Touch(seat);
         if (op == "chat")
         {

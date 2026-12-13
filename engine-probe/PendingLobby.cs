@@ -46,21 +46,30 @@ internal sealed class PendingLobby
                 PlayerMatchInitDataPacker.UnpackPlayerMatchInitData(ref bots, option.Key, option.Value);
         if (bots.Count != request.NumberOfAIPlayers)
             throw new InvalidDataException("Root's bot settings did not match the lobby's seats. Return to setup and try again.");
-        players = Enumerable.Range(0, request.NumberOfPlayers)
-            .Select(seat => new TuberPlayerMatchInitData(seat == 0 ? "Host" : $"Player {seat + 1}", new AccountID(Guid.NewGuid().ToString()))
-            { Faction = Factions.Invalid })
-            .Concat(bots.ToArray()).ToArray();
-        for (var seat = 0; seat < 6; seat++)
+        players = Enumerable.Range(0, request.NumberOfPlayers).Select(NewHuman).Concat(bots.ToArray()).ToArray();
+        for (var seat = request.NumberOfPlayers; seat < players.Length; seat++)
         {
-            var player = players[seat];
-            player.accountID = new AccountID(Guid.NewGuid().ToString());
-            player.PlayerStartingOrder = seat;
-            player.metadata[NativeHostConfiguration.SeatKey] = seat.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            player.metadata["Faction"] = player.Faction.ToString();
-            NativeMatchSetup.RecordController(player);
+            players[seat].accountID = new AccountID(Guid.NewGuid().ToString());
+            ConfigureSeat(players[seat], seat);
         }
         foreach (var entry in request.PlayerMetadata) players[0].metadata[entry.Key] = entry.Value;
         ApplyFaction(players[0]);
+    }
+
+    private static TuberPlayerMatchInitData NewHuman(int seat)
+    {
+        var player = new TuberPlayerMatchInitData(seat == 0 ? "Host" : $"Player {seat + 1}", new AccountID(Guid.NewGuid().ToString()))
+        { Faction = Factions.Invalid };
+        ConfigureSeat(player, seat);
+        return player;
+    }
+
+    private static void ConfigureSeat(TuberPlayerMatchInitData player, int seat)
+    {
+        player.PlayerStartingOrder = seat;
+        player.metadata[NativeHostConfiguration.SeatKey] = seat.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        player.metadata["Faction"] = player.Faction.ToString();
+        NativeMatchSetup.RecordController(player);
     }
 
     private static void ApplyFaction(TuberPlayerMatchInitData player)
@@ -71,6 +80,15 @@ internal sealed class PendingLobby
             player.allowedRandomFactions = null;
             player.allowedRandomFactions = player.AllowedRandomFactions(false);
         }
+    }
+
+    private void Release(int seat)
+    {
+        // A new occupant must not inherit the old player's faction, confirmed
+        // join, random-faction filter, client metadata or chat identity.
+        players[seat] = NewHuman(seat);
+        seats[seat] = SeatState.Absent;
+        presence.Clear(seat);
     }
 
     public object Handle(int seat, string op, JsonElement input)
@@ -85,6 +103,7 @@ internal sealed class PendingLobby
                 if (text.Length != 0) players[seat].name = text;
             }
             if (seats[seat] == SeatState.Absent) seats[seat] = seat == 0 ? SeatState.Joined : SeatState.Choosing;
+            presence.SetName(seat, players[seat].name);
             if (input.TryGetProperty("metadata", out var local) && local.ValueKind == JsonValueKind.Object)
                 foreach (var key in new[] { "OwnedProducts", "clientVersion", "clientPlatform" })
                     if (local.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 128 } text)
@@ -97,7 +116,14 @@ internal sealed class PendingLobby
             var result = chat.Add(seat, players[seat].accountID.ToString(), players[seat].name, input);
             return result == ChatResult.Accepted ? new { ok = true, chatAccepted = true } : Error(result.ToString());
         }
-        if (op == "lobby-leave")
+        if (op == "lobby-release")
+        {
+            if (seat != 0) return Error("HostOnly");
+            if (!input.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.Number ||
+                !target.TryGetInt32(out var index) || index < 1 || index >= request.NumberOfPlayers) return Error("InvalidRequest");
+            Release(index);
+        }
+        else if (op == "lobby-leave")
         {
             seats[seat] = SeatState.Choosing;
             players[seat].Faction = Factions.Invalid;
@@ -157,11 +183,12 @@ internal sealed class PendingLobby
         for (var index = 0; index < request.NumberOfPlayers; index++)
             if (seats[index] == SeatState.Joined) metadata.PlayersInGame.Add(new AccountIDUsernameMetadata
             { accountID = players[index].accountID, username = players[index].name, metadata = players[index].metadata });
+        var setup = Setup;
         return new
         {
             ok = true, phase = "lobby", seat, account = players[seat].accountID.ToString(),
             serverTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            setup = Setup, canStart = CanStart,
+            setup, canStart = CanStart, lobby = presence.Status(setup, _ => false),
             chat = input.ValueKind == JsonValueKind.Object ? chat.Read(input) : new ChatUpdate(chat.Version, chat.Messages),
             pendingGame = JsonSerializer.Deserialize<JsonElement>(JSON.ToJSON(metadata, false))
         };

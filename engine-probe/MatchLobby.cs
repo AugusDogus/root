@@ -26,6 +26,12 @@ internal sealed class MatchLobby
         if (names[seat] != name) ready[seat] = false;
         names[seat] = name;
     }
+    public void Clear(int seat)
+    {
+        names[seat] = "";
+        ready[seat] = false;
+        seen[seat] = default;
+    }
     public void Touch(int seat) => seen[seat] = DateTime.UtcNow;
     public bool Connected(int seat) => seen[seat] != default && DateTime.UtcNow - seen[seat] <= TimeSpan.FromSeconds(15);
     public void SetReady(int seat, bool value) { ready[seat] = value; Touch(seat); }

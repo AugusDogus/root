@@ -49,9 +49,14 @@ def main():
                 return json.loads(exchange(endpoint['port'], json.dumps({'op': op, 'token': endpoint['tokens'][seat], **fields}).encode()))
             first = request(0, 'join', name='Host fixture')
             assert first['phase'] == 'lobby' and not first['canStart'] and not save.exists()
+            assert [seat['State'] for seat in first['lobby']] == ['Connected', 'Waiting'] + ['AI · Medium'] * 4
             assert first['setup']['Map'] == 2 and first['setup']['Deck'] == 1, first['setup']
             assert request(0, 'lobby-start')['error'] == 'PlayersMissing'
             second = request(1, 'join', name='Friend fixture')
+            assert second['lobby'][1]['State'] == 'Connected' and not second['canStart']
+            assert request(1, 'lobby-release', target=1)['error'] == 'HostOnly'
+            for target in [None, 0, 2, -1, '1', 1.5, 6]:
+                assert request(0, 'lobby-release', target=target)['error'] == 'InvalidRequest'
             assert request(0, 'chat', text='Hello from lobby', name='Forged friend')['ok']
             assert request(0, 'chat', text='Too soon')['error'] == 'ChatRateLimited'
             assert request(1, 'chat', text='')['error'] == 'InvalidChat'
@@ -65,12 +70,23 @@ def main():
             assert request(1, 'lobby-metadata', metadata={'Faction': 'MarquiseDeCat'})['error'] == 'FactionUnavailable'
             assert request(1, 'lobby-join', metadata={'Faction': 'MechanicalMarquise'})['error'] == 'FactionUnavailable'
             assert request(1, 'lobby-join', metadata={'Faction': 'EyrieDynasties'})['ok']
+            assert request(0, 'poll')['canStart']
+            released = request(0, 'lobby-release', target=1)
+            assert not released['canStart'] and released['setup']['Factions'][1] == 4
+            assert released['lobby'][1]['State'] == 'Waiting' and 'Friend fixture' not in released['lobby'][1]['Name']
+            assert request(1, 'poll')['error'] == 'NotInLobby'
+            assert request(0, 'lobby-start')['error'] == 'PlayersMissing'
+            replacement = request(1, 'join', name='Replacement fixture')
+            assert replacement['account'] != second['account'] and not replacement['canStart']
+            second = replacement
+            assert request(1, 'lobby-join', metadata={'Faction': 'EyrieDynasties'})['canStart']
             assert request(1, 'lobby-leave')['setup']['Factions'][1] == 4
             assert request(0, 'lobby-start')['error'] == 'PlayersMissing'
             assert request(0, 'lobby-metadata', metadata={'Faction': 'EyrieDynasties'})['ok'], 'Leaving must release that faction'
             assert request(0, 'lobby-metadata', metadata={'Faction': 'MarquiseDeCat'})['ok']
             assert request(1, 'lobby-join', metadata={'Faction': 'EyrieDynasties'})['ok']
             assert request(0, 'lobby-start')['ok']
+            assert request(0, 'lobby-release', target=1)['error'] == 'LobbyAlreadyStarted'
             assert request(1, 'lobby-metadata', metadata={'Faction': 'Invalid'})['error'] == 'LobbyAlreadyStarted'
             for seat in (0, 1):
                 state = request(seat, 'join')

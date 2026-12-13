@@ -61,6 +61,7 @@ internal sealed class PrivateClient
     public long ServerTimeMilliseconds => hostClock.Estimate(Environment.TickCount64);
     public void SendChat(string text) => outgoingChat.Enqueue(text);
     public void LobbyCommand(string op, Dictionary<string, string>? metadata) => outgoing.Enqueue(new { op, token, metadata });
+    public void ReleaseLobbySeat(int seat) => outgoing.Enqueue(new { op = "lobby-release", token, target = seat - 1 });
     public void Ready(bool ready) => outgoing.Enqueue(new { op = "ready", token, ready });
     public void Resign()
     {
@@ -212,6 +213,7 @@ internal sealed class PrivateClient
                 PendingLobby = response;
                 Seat = response.GetProperty("seat").GetInt32() + 1;
                 Setup = MatchSetup.Parse(response.GetProperty("setup").GetRawText(), pendingLobby: true);
+                Lobby = response.TryGetProperty("lobby", out var presence) ? MatchLobby.Parse(presence) : Array.Empty<SeatStatus>();
                 LobbyChanged?.Invoke(response);
             }
             else if (response.TryGetProperty("messages", out var messages))

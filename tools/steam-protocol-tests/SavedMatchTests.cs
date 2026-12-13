@@ -23,6 +23,7 @@ internal static class SavedMatchTests
         }
         try
         {
+            ExerciseCheckpointWrites(folder.FullName);
             if (SavedMatch.List(data).Length != 0) throw new Exception("Empty match list contains entries");
             Write("z-old.json", 4, finished: true);
             var recent = Write("a-recent.json", 1);
@@ -45,5 +46,45 @@ internal static class SavedMatchTests
                 throw new Exception("Reading a preview modified a match");
         }
         finally { Directory.Delete(data, true); }
+    }
+
+    private static void ExerciseCheckpointWrites(string folder)
+    {
+        var path = Path.Combine(folder, "resume.json");
+        var unrelated = path + ".tmp";
+        File.WriteAllText(path, "last good save");
+        File.WriteAllText(unrelated, "keep");
+        void Verify(string expected)
+        {
+            if (File.ReadAllText(path) != expected || File.ReadAllText(unrelated) != "keep" ||
+                Directory.GetFiles(folder).Length != 2)
+                throw new Exception("Checkpoint replacement changed unrelated data or left a partial file.");
+        }
+        try
+        {
+            SavedMatch.WriteCheckpoint(path, stream =>
+            {
+                stream.WriteByte(1);
+                if (File.ReadAllText(path) != "last good save") throw new Exception("Previous save was truncated.");
+                throw new IOException("simulated full disk");
+            });
+            throw new Exception("Failed checkpoint reported success.");
+        }
+        catch (IOException error) when (error.Message == "simulated full disk") { }
+        Verify("last good save");
+        foreach (var length in new long[] { 0, SavedMatch.MaximumBytes + 1 })
+        {
+            try
+            {
+                SavedMatch.WriteCheckpoint(path, stream => stream.SetLength(length));
+                throw new Exception("Invalid checkpoint size accepted.");
+            }
+            catch (InvalidDataException) { }
+            Verify("last good save");
+        }
+        SavedMatch.WriteCheckpoint(path, stream => stream.Write("next save"u8));
+        Verify("next save");
+        File.Delete(path);
+        File.Delete(unrelated);
     }
 }

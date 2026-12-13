@@ -14,9 +14,13 @@ internal static class MatchCheckpoint
 
     public static HostedMatch Load(string path)
     {
-        if (new FileInfo(path).Length > SavedMatch.MaximumBytes)
-            throw new InvalidDataException("Checkpoint exceeds 64 MiB. The file was not changed.");
-        var document = JsonSerializer.Deserialize<Document>(File.ReadAllText(path));
+        Document? document;
+        using (var file = File.OpenRead(path))
+        {
+            if (file.Length > SavedMatch.MaximumBytes)
+                throw new InvalidDataException("Checkpoint exceeds 64 MiB. The file was not changed.");
+            document = JsonSerializer.Deserialize<Document>(file);
+        }
         if (document is null || !SavedMatch.Compatible(document.Version, document.Build) ||
             document.Initialization.ValueKind != JsonValueKind.Object || document.CompletionMessages?.Length != 6)
             throw new InvalidDataException("Checkpoint format or game build is incompatible. The file was not changed.");
@@ -73,33 +77,22 @@ internal static class MatchCheckpoint
         var init = JSON.Deserialize<TuberMatchInitData>(host.CheckpointInitialization);
         // Resignation changes native control to AI. The cached starting roster
         // must not turn that faction back into a human seat when loading a save.
+        var roster = init.TuberPlayers.ToArray().ToDictionary(player => player.accountID.ToString());
         foreach (var savedPlayer in host.Match.SaveData.orderedPlayers)
         {
-            var player = init.TuberPlayers.ToArray().Single(item => item.accountID.ToString() == savedPlayer.AccountID.ToString());
+            if (!roster.Remove(savedPlayer.AccountID.ToString(), out var player))
+                throw new InvalidDataException("The saved roster contains a missing or duplicate player. The previous save is unchanged.");
             player.isHuman = savedPlayer.IsHuman;
             player.aiLevel = savedPlayer.AILevel;
         }
+        if (roster.Count != 0)
+            throw new InvalidDataException("The native save omitted a player. The previous save is unchanged.");
         init.gameState = state;
         init.saveData = host.Match.SaveData;
         init.currentTurnPlayer = host.Match.ActiveAccountID;
         using var native = JsonDocument.Parse(JSON.ToJSON(init, false));
         // Older mods cannot restore stable seats while factions are still being drafted.
         var checkpoint = new Document(4, SavedMatch.GameBuild, native.RootElement, host.CompletionMessages, host.Chat.Messages, host.Timers.Capture(host));
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (directory is null) throw new InvalidDataException("Checkpoint path has no directory.");
-        Directory.CreateDirectory(directory);
-        var temporary = path + ".tmp";
-        try
-        {
-            using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(file, checkpoint);
-                if (file.Length > SavedMatch.MaximumBytes)
-                    throw new InvalidDataException("Checkpoint exceeds 64 MiB. The previous checkpoint was not changed.");
-                file.Flush(true);
-            }
-            File.Move(temporary, path, true);
-        }
-        finally { File.Delete(temporary); }
+        SavedMatch.WriteCheckpoint(path, file => JsonSerializer.Serialize(file, checkpoint));
     }
 }

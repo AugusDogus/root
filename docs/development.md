@@ -48,6 +48,7 @@ python3 scripts/safe-test.py python3 scripts/test-recovery.py
 python3 scripts/safe-test.py python3 scripts/test-gameplay.py --cancel-movement
 python3 scripts/safe-test.py python3 scripts/test-gameplay.py --alliance-actions
 python3 scripts/safe-test.py python3 scripts/test-gameplay.py --restart-at 250
+python3 scripts/safe-test.py python3 scripts/test-gameplay.py --exercise-spectators --steps 3000
 python3 scripts/safe-test.py python3 scripts/test-native-communications.py --chat
 python3 scripts/safe-test.py python3 scripts/test-native-communications.py
 python3 scripts/safe-test.py python3 scripts/test-online-authority.py --model
@@ -73,7 +74,9 @@ The native DLC menu test uses its own `.lab/friends-launcher-test` copies and pr
 
 The player icon beside chat opens **Match**. Each row shows a seat's connection or controller, faction and public progress. Click a row to open that player's faction sheet. **Table talk** and **Banter** post public messages. Muting filters the local view for this session and leaves the saved history intact. Hosts can reassign disconnected seats, which invalidates the old invitation. A pending move must finish before reassignment. Steam guests recover from temporary connection loss without repeating moves.
 
-**Resign** hands the faction to Root's native AI and lets the player watch. Resignation survives checkpoint recovery. **Return to menu** closes the current game session and opens the launcher menu again. For hosts, this disconnects guests and keeps the saved match. The completion screen identifies the winner and lets players inspect the final board or return to the menu.
+**Resign** and turn expiry hand the faction to Root's native AI. The former player can watch and chat after the handoff or a checkpoint recovery. Root builds a separate stream for each seat. The private host routes the former player's filtered updates to that same account, excluding playable decisions. The two-spectator test checks both streams after AI takeover and compares all six sets of live and rejoined standings.
+
+**Return to menu** closes the current game session and opens the launcher menu again. For hosts, this disconnects guests and keeps the saved match. The completion screen identifies the winner and lets players inspect the final board or return to the menu.
 
 Close the game before updating, then open the new launcher. It replaces only recognized mod files, rolls back failed updates, and preserves saves and the Steam installation. Everyone should use the same release. Source version 0.8.0 uses invitation protocol 6 and writes version 4 saves, including chat history and timer deadlines. It can also read version 1, 2 and 3 saves. **Get updates** opens the repository's releases page.
 
@@ -157,7 +160,9 @@ The Vagabond layout regression uses a paired-Vagabond save with an expanded back
 
 Steam overlay remains unresolved. Both launchers start the copied executable directly; Linux wraps it in Proton. [Valve requires launching through Steam for overlay support](https://partner.steamgames.com/doc/features/overlay). Successful Steam networking does not establish overlay support. Copy diagnostics and the Steam transport probe now report `steamOverlayEnabled` and `overlayEnabled`, respectively. A Steam launch path for the mod still needs Windows and Linux verification; `SteamAPI_RestartAppIfNecessary` would launch the ordinary installed game, so it is not a drop-in fix for our copied installation.
 
-`test-online-lobby.py --navigation-only` checks six individual character models, Reset, lobby Back, and creating a replacement lobby with AI seats. For a checkpoint stopped at a two-item Explore decision, `test-native-ui.py --fixture CHECKPOINT --explore-item` verifies both rendered items and submits one through the native prompt. It disables timers in a disposable copy. The original checkpoint is preserved. `ROOT_LAB_RECOVERY_FIXTURE=CHECKPOINT bash scripts/run-lab.sh recovery-tests 6` checks that only the explorer can see the items and that the host accepts the selection. Run each through `safe-test.py`.
+The default `test-online-lobby.py` journey waits for the last minute of the opening turn, returns to the menu and resumes. It checks the timed-out seat, the new guest clock and decision, and the spectator's table and board. Use `--lifecycle` to skip the long clock check or `--navigation-only` to check six individual character models, Reset, lobby Back, and creating a replacement lobby with AI seats.
+
+For a checkpoint stopped at a two-item Explore decision, `test-native-ui.py --fixture CHECKPOINT --explore-item` verifies both rendered items and submits one through the native prompt. It disables timers in a disposable copy. The original checkpoint is preserved. `ROOT_LAB_RECOVERY_FIXTURE=CHECKPOINT bash scripts/run-lab.sh recovery-tests 6` checks that only the explorer can see the items and that the host accepts the selection. Run each through `safe-test.py`.
 
 For a checkpoint with a Vagabond, `test-native-ui.py --fixture CHECKPOINT --reported-ui` checks the expanded backpack at 720p, 800p, and 1080p, native resignation confirmation, and returning to an interactive menu after a failed connection. It uses an untimed disposable copy of the save. `ROOT_LAB_RECOVERY_FIXTURE=CHECKPOINT ROOT_LAB_RECOVERY_ACTION=discard-continue bash scripts/run-lab.sh recovery-tests` replays an empty Continue choice from a pending discard checkpoint.
 

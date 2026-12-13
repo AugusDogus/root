@@ -4,6 +4,7 @@
 - Choose **Match** to inspect each faction, manage invitations, or send a public table comment. Mute a player locally from their row.
 - Read history and chat above the hand, with separate controls for returning to the board.
 - Find recent saves by map, deck, and turn. An interrupted save leaves the previous complete match in place.
+- Keep watching the live board and chatting after resignation or a timeout. **Match** shows when AI has taken over a faction.
 - See setup and update progress on a new woodland launcher. The six miniature pieces work offline.
 - Reduce repeated network traffic and menu work during play.
 

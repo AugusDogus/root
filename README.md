@@ -50,6 +50,7 @@ Open Steam, sign in and close ordinary Root. The launcher prepares separate copi
 - **Table talk** and **Banter** send a line to everyone when you click it. Choose **Back to table** to leave without sending. **Mute player** hides that player's messages only for you.
 - After a disconnect, let the guest reconnect. The host can use **Manage** to invite them again. **Reassign** invalidates the old invitation. **Resign** permanently hands your faction to the AI.
 - Matches save automatically. The host can choose **Resume a game**, find the match by date, map, deck and turn, then send fresh invitations. **Active turn timers keep running while the host is closed.**
+- If your turn times out, AI takes over your faction. You can still watch moves and use chat, just as you can after resigning. Open **Match** to check who controls each faction.
 
 ## Updates and troubleshooting
 

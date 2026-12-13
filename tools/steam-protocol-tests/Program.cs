@@ -17,6 +17,7 @@ LobbyTests.Run();
 TablePlayerTests.Run();
 SteamSeatTests.Run();
 ChatTests.Run();
+HistoryInkTests.Run();
 HostClockTests.Run();
 PrivateSessionTests.Run();
 SavedMatchTests.Run();

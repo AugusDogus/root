@@ -334,6 +334,9 @@ internal static class NativeUiAuditProbe
         var hud = new
         {
             width = Screen.width, height = Screen.height, frame = Time.renderedFrameCount,
+            cardPreviews = Object.FindObjectsOfType<tuber.client.moz.CardMoz>()
+                .Count(preview => preview.MozActive && preview.mozContainerInstance != null &&
+                    preview.mozContainerInstance.activeInHierarchy),
             controls = Object.FindObjectsOfType<Selectable>().Where(control => control.GetComponentInParent<Canvas>() != null)
                 .Select(control => new
                 {
@@ -364,7 +367,9 @@ internal static class NativeUiAuditProbe
                     log.expanded, log.initialized, total = log.gameLogs?.Count,
                     content = Rectangle(log.logContainer),
                     bar = Rectangle(log.scrollbar?.transform.TryCast<RectTransform>()),
+                    scrollValue = log.scrollbar?.value, scrollSize = log.scrollbar?.size,
                     entries = log.GetComponentsInChildren<tuber.client.match.ui.TuberActionLogEntry>().Length,
+                    rows = log.expanded ? HistoryRows(log) : null,
                     layout = log.expanded ? Layout(log) : null,
                     scrolls = log.GetComponentsInChildren<ScrollRect>().Select(scroll =>
                         new { viewport = Rectangle(scroll.viewport), content = Rectangle(scroll.content) }).ToArray()
@@ -373,10 +378,41 @@ internal static class NativeUiAuditProbe
                 .Select(view => new
                 {
                     view.name, view.panelCollapsed,
+                    messages = view.chatProvider?.Messages?.Count,
+                    paper = Rectangle(view.transform.Find("Panel/PaperBacker")?.TryCast<RectTransform>()),
                     layout = view.panelCollapsed ? null : Layout(view)
                 }).ToArray()
         };
         File.WriteAllText(Path.Combine(output, "hud.json"), JsonSerializer.Serialize(hud, JsonOptions));
+    }
+
+    // Indices and geometry are enough to verify native history order. Never
+    // export the contents of a player's card, focus target or private log.
+    private static object[] HistoryRows(tuber.client.match.ui.TuberActionLog log)
+    {
+        var rows = new List<object>();
+        if (log.instantiatedLogEntries == null) return rows.ToArray();
+        foreach (var pair in log.instantiatedLogEntries)
+        {
+            var entry = pair.Value?.TryCast<tuber.client.match.ui.TuberActionLogEntry>();
+            if (entry == null || entry.body == null || !entry.gameObject.activeInHierarchy) continue;
+            var label = entry.body;
+            rows.Add(new
+            {
+                id = pair.Key, order = entry.transform.GetSiblingIndex(),
+                bounds = Rectangle(entry.transform.TryCast<RectTransform>()),
+                text = Rectangle(label.rectTransform), label.fontSize, label.isTextTruncated,
+                label.isTextOverflowing, label.textInfo.lineCount, visible = Visible(label),
+                inks = System.Text.RegularExpressions.Regex.Matches(label.text ?? "", @"<(?:color=)?#([a-fA-F0-9]{6})(?:[a-fA-F0-9]{2})?>")
+                    .Select(match => match.Groups[1].Value).Distinct().ToArray(),
+                focus = entry.focusButton != null && entry.focusButton.activeInHierarchy
+                    ? Button(entry.focusButton.GetComponent<Selectable>()) : null,
+                card = entry.cardMozButton != null && entry.cardMozButton.activeInHierarchy
+                    ? Rectangle(entry.cardMozButton.transform.TryCast<RectTransform>()) : null,
+                undone = entry.strikeThrough != null && entry.strikeThrough.activeInHierarchy
+            });
+        }
+        return rows.ToArray();
     }
 
     private static int SeatFor(tuber.client.match.ui.PlayerInformationButton info)

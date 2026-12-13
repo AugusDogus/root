@@ -31,6 +31,7 @@ internal sealed class NativeChat : IDisposable
     private readonly HashSet<IntPtr> privateMessages = new();
     private readonly Dictionary<IntPtr, ChatView> views = new();
     private readonly ChatHistory history = new();
+    private readonly NativeBoardPanels panels = new();
     private long revision;
     private float nextDiscovery;
     public int BoundViews { get; private set; }
@@ -71,6 +72,7 @@ internal sealed class NativeChat : IDisposable
     private void PublishHistory(long notifyAfter)
     {
         revision++;
+        panels.ShowEmptyChat(MessageCount == 0);
         foreach (var binding in bindings.Values.ToArray()) Publish(binding, notifyAfter);
     }
 
@@ -87,6 +89,7 @@ internal sealed class NativeChat : IDisposable
 
     public void Update(bool playing)
     {
+        if (playing) panels.Update();
         if (Time.unscaledTime < nextDiscovery) return;
         nextDiscovery = Time.unscaledTime + 0.5f;
         foreach (var key in views.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
@@ -138,7 +141,7 @@ internal sealed class NativeChat : IDisposable
                 view.messageInput.richText = false;
                 view.messageInput.characterLimit = MatchChat.MaximumLength;
             }
-            NativeBoardPanels.FitChat(view);
+            panels.FitChat(view, MessageCount == 0);
             view.gameObject.SetActive(true);
         }
         return true;

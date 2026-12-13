@@ -13,6 +13,7 @@ sys.path.insert(0, str(PROJECT / 'launcher'))
 from test_budget import require_test_budget
 
 from native_window import NativeWindow
+from board_playtest import center_changed, check_chat_hint, history
 
 
 def hud_button(hud, name, parent):
@@ -37,19 +38,9 @@ def check_toolbar(hud):
         if label['parent'] == 'BannerContainer':
             assert label['container']['right'] < match['x'] - match['width'] / 2, (label, match)
     assert len(hud['players']) == 6 and {player['promptIndex'] for player in hud['players']} == set(range(6))
-
-
-def sheet_visible(board, sheet):
-    # The native arrows accept input before the page has animated into view.
-    # Check the central area, away from prompts, player portraits and cards.
-    from PIL import Image, ImageChops, ImageStat
-
-    def center(path):
-        with Image.open(path) as source:
-            return source.convert('RGB').resize((96, 60)).crop((12, 12, 84, 48))
-
-    difference = ImageChops.difference(center(board), center(sheet))
-    return sum(ImageStat.Stat(difference).mean) / 3 > 15
+    for chat_view in hud['chats']:
+        if chat_view['panelCollapsed'] and chat_view['paper']:
+            assert chat_view['paper']['left'] >= hud['width'] - 1, 'Closed chat obscures the board'
 
 
 def main():
@@ -62,10 +53,11 @@ def main():
     parser.add_argument('--explore-item', action='store_true', help='Resume an Explore checkpoint and take an item through the native prompt')
     parser.add_argument('--reported-ui', action='store_true', help='Check expanded satchels and native resignation after a simulated disconnect')
     parser.add_argument('--hud', action='store_true', help='Measure the native board, toolbar and history at multiple aspect ratios')
+    parser.add_argument('--history', action='store_true', help='Read older entries and switch directly between the native log and chat')
     parser.add_argument('--table', action='store_true', help='Open each account’s native player sheet through the match menu')
     args = parser.parse_args()
-    if (args.explore_item or args.hud or args.table) and args.fixture is None:
-        parser.error('--explore-item, --table and --hud require --fixture so the test plays a disposable copy')
+    if (args.explore_item or args.hud or args.table or args.history) and args.fixture is None:
+        parser.error('Board journeys require --fixture so the test plays a disposable copy')
     os.umask(0o077)
     diagnostics = Diagnostics.from_environment()
     lab = PROJECT / '.lab/native-session-probe'
@@ -74,7 +66,7 @@ def main():
     for name in ('ui-audit-command.json', 'ui-audit-state.json', 'owned-content.fixture', 'fixture-ownership-active', 'view.txt', 'command.txt', 'error.txt', 'blocked-online-flow.txt'):
         (output / name).unlink(missing_ok=True)
     evidence = []
-    untimed = args.explore_item or args.reported_ui or args.hud or args.table
+    untimed = args.explore_item or args.reported_ui or args.hud or args.table or args.history
     with fixture_save(lab, args.fixture, untimed=untimed) as target, online_session(lab) as session:
         launched_at = time.time()
         session.start()
@@ -109,7 +101,7 @@ def main():
         def capture(name, width, height):
             # Native hover cards can outlive a dialog transition. Park over the
             # top-center background before judging the next dialog's appearance.
-            window.pointer(width // 2, 80)
+            window.pointer(width // 2, 8)
             frame = window.frame()
             wait('render ' + name, lambda: window.frame() >= frame + 3, 60)
             window.capture(diagnostics.directory / (name + '.png'))
@@ -135,7 +127,7 @@ def main():
         def capture_sheet(board, name):
             window.wait_frame(state()['frame'] + 7)
             capture(name, state()['width'], state()['height'])
-            assert sheet_visible(diagnostics.directory / (board + '.png'), diagnostics.directory / (name + '.png')), (
+            assert center_changed(diagnostics.directory / (board + '.png'), diagnostics.directory / (name + '.png')), (
                 'Player sheet is active but the captured image still shows the board', name)
 
         # Exercise the normal private setup entry, not a test-only content hook.
@@ -181,6 +173,10 @@ def main():
                 wait('return to board', lambda: state().get('info') is None and toolbar_visible(), 45)
             print('All six native sheets matched their accounts, including the local player.', flush=True)
             return
+        if args.history:
+            window.complete_zoom_tutorial()
+            history(window, capture, geometry, hud_button, diagnostics.directory)
+            return
         if args.hud:
             from playtest import SIZES
             window.complete_zoom_tutorial()
@@ -197,19 +193,23 @@ def main():
                                                    ('chat', 'ShowButton', 'InGameChatPanel')]:
                         target = hud_button(hud, button, parent)
                         click(target['x'], target['y'])
+                        window.pointer(width // 2, 8)
                         tag = f'{panel}-{width}x{height}'
                         window.wait_frame(state()['frame'] + 8)
                         capture(tag, width, height)
                         opened = geometry(tag)
                         if panel == 'history':
-                            assert any(log['expanded'] for log in opened['logs'])
+                            log = next(log for log in opened['logs'] if log['expanded'])
+                            viewport = log['scrolls'][0]['viewport']
+                            if log['total'] == 1:
+                                assert viewport['top'] - viewport['bottom'] < height * .3, 'Single event filled the board'
                         else:
-                            assert any(not view['panelCollapsed'] for view in opened['chats'])
+                            check_chat_hint(opened)
                         close = hud_button(opened, 'HideButton' if panel == 'chat' else button, parent)
                         click(close['x'], close['y'])
                         # Native controls grow by 5% on hover. Move off the
                         # close button before checking the resting toolbar.
-                        window.pointer(width // 2, 80)
+                        window.pointer(width // 2, 8)
                         window.wait_frame(state()['frame'] + 8)
                         hud = geometry(tag + '-closed')
                         assert not any(log['expanded'] for log in hud['logs'])

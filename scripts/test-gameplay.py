@@ -13,8 +13,8 @@ import time
 from recovery_checks import crash_and_resume
 from selection_messages import latest_selection
 from test_client_support import exchange, stop
-from gameplay_driver import choose, choose_undo
-from gameplay_checks import check_private_snapshots
+from gameplay_driver import choose, choose_undo, cancel_destination
+from gameplay_checks import check_movement_retry, check_private_snapshots
 from alliance_actions import AllianceActions
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -29,12 +29,14 @@ def main():
     parser.add_argument('--restart-at', type=int, help='Autosave, crash the native host at this decision, and resume')
     parser.add_argument('--resume-checkpoint', type=Path, help='Play a private copy of an existing test checkpoint')
     parser.add_argument('--exercise-undo', action='store_true', help='Submit each offered Undo prompt once per seat, then continue to victory')
+    parser.add_argument('--cancel-movement', action='store_true', help='Cancel a real destination choice and retry the original move')
     parser.add_argument('--alliance-actions', action='store_true', help='Stop after recruiting, organizing, and undoing Organize through the authority')
     args = parser.parse_args()
+    if args.cancel_movement and (args.exercise_undo or args.alliance_actions):
+        parser.error('Run the focused movement check separately from Undo and Alliance tests.')
     require_test_budget()
     os.umask(0o077)
-    output = PROJECT / ('.lab/results/recovery-gameplay' if args.restart_at is not None or args.resume_checkpoint else '.lab/results/gameplay')
-    output.mkdir(parents=True, exist_ok=True)
+    output = Path(os.environ['ROOT_TEST_RUN_DIR'])
     endpoint_file = PROJECT / '.lab/results/server/endpoint.json'
     endpoint = None
     decisions = Counter()
@@ -52,7 +54,7 @@ def main():
     if args.resume_checkpoint or args.restart_at is not None:
         # The host autosaves during play. Keep both its save and recovery
         # evidence in this run, away from the original reproduction.
-        checkpoint = Path(os.environ['ROOT_TEST_RUN_DIR']) / 'checkpoint.json'
+        checkpoint = output / 'checkpoint.json'
         if args.resume_checkpoint:
             with args.resume_checkpoint.open('rb') as source, checkpoint.open('xb') as copy:
                 shutil.copyfileobj(source, copy)
@@ -87,6 +89,7 @@ def main():
                     selections[seat] = latest_selection(joined)
             join_seats()
             previous_prompt = None
+            previous_move = None
             repeated = 0
             for step in range(args.steps):
                 if step == args.restart_at:
@@ -146,7 +149,6 @@ def main():
                 seat, selection = active[0]
                 prompt = (seat, selection['value']['prompt']['id'])
                 repeated = repeated + 1 if prompt == previous_prompt else 1
-                previous_prompt = prompt
                 assert repeated < 20, f'Bot made no progress past {prompt} for 20 decisions'
                 trace.write(json.dumps({'step': step, 'seat': seat + 1, 'selection': selection}) + '\n')
                 trace.flush()
@@ -155,6 +157,11 @@ def main():
                 if undo is not None:
                     request = undo
                     undone_prompts.add(prompt)
+                cancel = cancel_destination(selection) if args.cancel_movement else None
+                if cancel:
+                    assert previous_prompt and previous_prompt[0] == seat and previous_move
+                    before = exchange(endpoint, {'op': 'join', 'token': endpoint['tokens'][seat]})
+                    request = cancel
                 if request is None:
                     request = choose(selection, rng, undo_ids)
                 reply = exchange(endpoint, {**request, 'token': endpoint['tokens'][seat]})
@@ -163,11 +170,22 @@ def main():
                 assert reply == {'ok': True}, (seat + 1, selection['value']['prompt']['id'], request, reply)
                 decisions[seat + 1] += 1
                 prompts[selection['value']['prompt']['id']] += 1
+                if cancel:
+                    move, retry = check_movement_retry(endpoint, seat, before, cancel, previous_prompt[1], previous_move)
+                    trace.write(json.dumps({'request': move, 'response': retry}) + '\n')
+                    prompts[previous_prompt[1]] += 1
+                    decisions[seat + 1] += 1
+                    result.update(status='passed', movementCancel=dict(seat=seat + 1, source=previous_prompt[1],
+                                  piecesUnchanged=True, scoreUnchanged=True, retryAccepted=True))
+                    break
+                previous_prompt, previous_move = prompt, request
                 if alliance and alliance.done:
                     result.update(status='passed', allianceActions=alliance.completed)
                     break
             if alliance:
                 assert alliance.done, f'Alliance sequence incomplete: {alliance.completed}'
+            if args.cancel_movement:
+                assert 'movementCancel' in result, 'No cancellable movement was exercised'
             assert result['status'] == 'passed', f'No victory after {args.steps} decisions'
         except Exception as error:
             result.update(status='failed', error=str(error))
@@ -183,6 +201,8 @@ def main():
                     pass
             stop(process)
     outcome = 'Alliance recruits, organizes, and undoes Organize' if alliance else 'six-player match reaches victory'
+    if args.cancel_movement:
+        outcome = 'movement cancellation preserves the board and permits retry'
     print(f'PASS: {outcome} after {sum(decisions.values())} decisions')
 
 

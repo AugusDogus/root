@@ -5,28 +5,35 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import time
 from gameplay_checks import check_private_snapshots
 from recovery_checks import canonical
 from test_client_support import exchange, stop
 
 PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT / 'launcher'))
+from test_budget import require_test_budget
 
 
 def main():
+    require_test_budget()
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('snapshots', type=Path)
     args = parser.parse_args()
-    checkpoint = args.checkpoint.resolve()
+    output = Path(os.environ['ROOT_TEST_RUN_DIR'])
+    checkpoint = output / 'completed-checkpoint.json'
+    with args.checkpoint.open('rb') as source, checkpoint.open('xb') as destination:
+        shutil.copyfileobj(source, destination)
     before = json.loads(args.snapshots.read_text())
     assert len(before) == 6
     expected_results = before[0][1]['value']['msg']['value']['results']
     assert any(player['didWin'] for player in expected_results)
     original_hash = hashlib.sha256(checkpoint.read_bytes()).digest()
-    output = PROJECT / '.lab/results/completed-recovery'
-    output.mkdir(parents=True, exist_ok=True)
     result = {'status': 'running'}
     endpoint = None
     started = time.time()

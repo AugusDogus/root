@@ -1,11 +1,69 @@
 #!/usr/bin/env python3
+import os
+from pathlib import Path
 import random
+import tempfile
 import unittest
-from gameplay_driver import choose, choose_undo
+from unittest.mock import patch
+from gameplay_driver import choose, choose_undo, cancel_destination
 from alliance_actions import AllianceActions
+from recovery_checks import crash_test_host
+
+
+@unittest.skipUnless(hasattr(os, 'pidfd_open'), 'The isolated host crash test requires Linux')
+class RecoveryTests(unittest.TestCase):
+    def test_only_the_services_matching_server_can_be_interrupted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            proc = root / 'proc'
+            (proc / 'self').mkdir(parents=True)
+            group = '0::/tests/root-private-test.service\n'
+            (proc / 'self/cgroup').write_text(group)
+            checkpoint = root / 'checkpoint.json'
+
+            def process(pid, service=group, prefix='.lab', mode='server', save=checkpoint):
+                path = proc / str(pid)
+                path.mkdir()
+                (path / 'comm').write_text('Root.exe\n')
+                (path / 'cgroup').write_text(service)
+                (path / 'environ').write_text(f'WINEPREFIX={root / prefix}/compatdata/pfx/\0'
+                                              f'ROOT_LAB_MODE={mode}\0ROOT_LAB_SAVE_FILE={save}\0')
+
+            process(10, service='0::/other/root-private-test.service\n')
+            process(11, mode='client')
+            process(12, prefix='.lab/client')
+            process(13, save=root / 'other.json')
+            with patch('os.pidfd_open', create=True, side_effect=lambda pid: pid + 10), \
+                    patch('os.close'), patch('signal.pidfd_send_signal', create=True) as send:
+                with self.assertRaisesRegex(RuntimeError, 'exactly one'):
+                    crash_test_host(root, checkpoint, proc)
+                send.assert_not_called()
+                process(14)
+                crash_test_host(root, checkpoint, proc)
+                send.assert_called_once_with(24, 9)
+                process(15)
+                with self.assertRaisesRegex(RuntimeError, 'exactly one'):
+                    crash_test_host(root, checkpoint, proc)
+                self.assertEqual(send.call_count, 1)
 
 
 class DriverTests(unittest.TestCase):
+    def test_movement_cancel_only_skips_an_offered_optional_destination(self):
+        target = {'name': 'EntityListTargetInformation', 'forced': False, 'minimumToSelect': 1,
+                  'selected': True, 'validTargets': ['clearing'], 'numberToSelect': 1}
+        selection = {'name': 'SelectionWithTargetsRequired', 'value': {
+            'counter': 18, 'forced': False, 'sourceID': 'ability', 'ignoreFirst': True,
+            'prompt': {'id': 'tuber.canis.actions.MovePieces.SelectDestination'},
+            'targetMap': {'move': [target]}}}
+        self.assertEqual(cancel_destination(selection),
+                         {'counter': 18, 'op': 'targets', 'source': 'move', 'targets': [{'kind': 'entities', 'values': []}]})
+        for field, value in [('forced', True), ('selected', False), ('validTargets', [])]:
+            with self.subTest(field=field), patch.dict(target, {field: value}):
+                self.assertIsNone(cancel_destination(selection))
+        for field, value in [('forced', True), ('targetMap', {}), ('prompt', {'id': 'discard'})]:
+            with self.subTest(field=field), patch.dict(selection['value'], {field: value}):
+                self.assertIsNone(cancel_destination(selection))
+
     def test_alliance_regression_requires_recruit_organize_then_undo(self):
         sequence = AllianceActions()
         rng = random.Random(0)

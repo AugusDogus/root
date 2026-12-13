@@ -38,9 +38,13 @@ case "$players" in
   *) echo 'Expected player count: 4 or 6' >&2; exit 2 ;;
 esac
 
-mkdir -p "$lab_dir/results/$mode" "$lab_dir/shadercache"
+report_dir="$lab_dir/results/$mode"
+if [[ "$mode" == recovery-tests && -n "${ROOT_TEST_RUN_DIR:-}" ]]; then
+  report_dir="$ROOT_TEST_RUN_DIR/recovery"
+fi
+mkdir -p "$report_dir" "$lab_dir/shadercache"
 cleanup() {
-  rm -f "$lab_dir/results/$mode/display.json"
+  rm -f "$report_dir/display.json"
   if [[ "$mode" == server ]]; then
     rm -f "$lab_dir/results/server/endpoint.json"
   fi
@@ -80,7 +84,7 @@ cd "$lab_dir/game"
 # Keep the lock in this shell; Wine helper processes must not inherit it.
 xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
   env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
-  ROOT_LAB_MODE="$mode" ROOT_LAB_PLAYERS="$players" ROOT_LAB_OUTPUT="$lab_dir/results/$mode" \
+  ROOT_LAB_MODE="$mode" ROOT_LAB_PLAYERS="$players" ROOT_LAB_OUTPUT="$report_dir" \
   XDG_SESSION_TYPE=x11 SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy \
   PULSE_SERVER="unix:$lab_dir/no-audio-socket" \
   WINEDLLOVERRIDES='winhttp=n,b;winepulse.drv=d;winealsa.drv=d' \
@@ -95,7 +99,7 @@ xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
   --verb=waitforexitandrun -- \
   "$steam_dir/steamapps/common/Proton - Experimental/proton" \
   waitforexitandrun "$lab_dir/game/Root.exe" \
-  "${graphics_args[@]}" -noaudio -job-worker-count 2 -logFile "$lab_dir/results/$mode/player.log" 9>&-
+  "${graphics_args[@]}" -noaudio -job-worker-count 2 -logFile "$report_dir/player.log" 9>&-
 exit 0
 }
 run_lab "$@"

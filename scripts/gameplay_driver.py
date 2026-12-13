@@ -1,5 +1,25 @@
 """Seeded legal-action policy for exercising the six-faction match."""
 
+def cancel_destination(selection):
+    if selection['name'] != 'SelectionWithTargetsRequired':
+        return None
+    value = selection['value']
+    if (value['prompt']['id'] != 'tuber.canis.actions.MovePieces.SelectDestination' or
+            value['forced'] or not value.get('ignoreFirst') or len(value['targetMap']) != 1):
+        return None
+    # Native movement offers the selected clearing as its response key.
+    # The ability's sourceID can be a completely different entity.
+    source, targets = next(iter(value['targetMap'].items()))
+    if len(targets) != 1:
+        return None
+    target = targets[0]
+    if (target['name'] != 'EntityListTargetInformation' or target['forced'] or
+            not target['selected'] or not target['validTargets']):
+        return None
+    return {'counter': value['counter'], 'op': 'targets', 'source': source,
+            'targets': [{'kind': 'entities', 'values': []}]}
+
+
 def choose_undo(selection):
     if selection['name'] != 'SelectionWithTargetsRequired':
         return None

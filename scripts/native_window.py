@@ -140,15 +140,18 @@ class NativeWindow:
             time.sleep(.1)
         raise TimeoutError(f'Unity did not acknowledge {op}. Check the isolated client log.')
 
-    def click_menu(self, name, *, timeout=15):
+    def click_button(self, buttons, name, *, timeout=15):
         snapshot = self.command('capture')
         deadline = time.monotonic() + timeout
         while True:
-            target = menu_target(snapshot.get('menuButtons') or [], name)
+            target = menu_target(buttons(snapshot), name)
             if target:
                 self.click(*target)
                 return
             if time.monotonic() >= deadline:
-                raise TimeoutError(f'No visible, unobstructed menu button for {name}. No input was sent.')
+                raise TimeoutError(f'No visible, unobstructed button for {name}. No input was sent.')
             time.sleep(.15)
             snapshot = self.state()
+
+    def click_menu(self, name, *, timeout=15):
+        self.click_button(lambda state: state.get('menuButtons') or [], name, timeout=timeout)

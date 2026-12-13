@@ -1,6 +1,7 @@
 """Drive the native launcher from existing isolated UI regressions."""
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,6 +25,9 @@ class NativeLauncherSession:
         self.lab = lab
         self.launcher = None
         self.log = None
+        self.command = ([str(PROJECT / '.lab/native-launcher-build/lab-client')]
+                        if os.environ.get('ROOT_TEST_LAB_CLIENT') == '1' else
+                        [str(PROJECT / 'dist' / appimage_name(VERSION)), '--appimage-extract-and-run'])
 
     def start(self):
         require_test_budget()
@@ -35,7 +39,7 @@ class NativeLauncherSession:
         for name in ('ui-audit-command.json', 'ui-audit-state.json', 'communication-state.json'):
             (self.lab / 'client/results/online-setup-probe' / name).unlink(missing_ok=True)
         self.log = (self.lab / 'native-launcher-test.log').open('w')
-        self.launcher = subprocess.Popen([str(PROJECT / 'dist' / appimage_name(VERSION)), '--appimage-extract-and-run', '--headless',
+        self.launcher = subprocess.Popen([*self.command, '--headless',
                                          '--data', str(self.lab), '--test-menu', 'steam-online-test'],
                                         stdout=self.log, stderr=subprocess.STDOUT)
 
@@ -85,7 +89,7 @@ class NativeLauncherSession:
         assert not (self.lab / 'client/launcher-control.json').exists(), 'Control API credentials remain'
 
     def assert_running_game_is_protected(self):
-        retry = subprocess.run([str(PROJECT / 'dist' / appimage_name(VERSION)), '--appimage-extract-and-run', '--headless', '--prepare-only', '--data', str(self.lab)],
+        retry = subprocess.run([*self.command, '--headless', '--prepare-only', '--data', str(self.lab)],
                                capture_output=True, text=True, timeout=15)
         assert retry.returncode != 0 and 'already running' in retry.stderr, 'Launcher allowed setup while Root was running'
 

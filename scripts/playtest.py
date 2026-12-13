@@ -71,6 +71,8 @@ class Playtest:
         state = self.log.wait('settle ' + name, lambda: self.settled(frame, width, height), timeout=30)
         elapsed = time.monotonic() - start
         self.window.capture(self.directory / (name + '.png'))
+        if state.get('setup') is not None:
+            atomic_json(self.directory / (name + '-setup.json'), state['setup'])
         # Keep screenshots private. Reports contain no button titles, account IDs or chat.
         record = dict(name=name, width=width, height=height, frames=state['frame'] - frame,
                       elapsed=round(elapsed, 3), errors=layout_errors(state),
@@ -107,6 +109,37 @@ class Playtest:
                 self.measure(screen + '-' + size)
                 self.window.click_menu('Back')
                 self.wait('home')
+
+    def setup(self):
+        def setup_controls(state):
+            return (state.get('setup') or {}).get('buttons', [])
+
+        def check(title, predicate):
+            def ready():
+                state = self.window.state()
+                setup = state.get('setup')
+                return setup if setup and setup['sceneLoaded'] and predicate(setup) else None
+            return self.log.wait(title, ready, timeout=30)
+
+        self.window.click_menu('Host a game')
+        check('six-seat scene', lambda setup: len(setup['slots']) == 6)
+        self.window.click_button(setup_controls, 'P_ui_MenuButtonsReset')
+        check('reset human seats', lambda setup: all(slot['controller'] == 'Human' for slot in setup['slots']))
+        self.measure('setup-6-humans')
+        for seat in range(6, 1, -1):
+            self.window.click_button(lambda state: state['setup']['slots'][seat - 1]['buttons'], 'Type Forward')
+            check(f'change seat {seat} to AI', lambda setup: [slot['controller'] for slot in setup['slots']] ==
+                  ['Human'] * (seat - 1) + ['CPU'] * (7 - seat))
+            self.measure(f'setup-{seat - 1}-humans')
+        self.window.click_button(setup_controls, 'GameSettingsButton')
+        check('game settings', lambda setup: setup['detailsOpen'])
+        self.measure('setup-settings')
+        self.window.click_button(lambda state: state['setup']['settings']['buttons'], 'Button_Back')
+        check('dismiss settings', lambda setup: not setup['detailsOpen'])
+        self.window.click_button(lambda state: state['setup']['slots'][5]['buttons'], 'EditButton')
+        check('edit sixth player', lambda setup: setup['picker'])
+        self.measure('setup-sixth-picker')
+
     def saves(self):
         # Force paging without touching existing matches or moving their directory.
         folder = self.session.lab / 'saves'
@@ -148,7 +181,7 @@ class Playtest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('journey', choices=['menus', 'saves'])
+    parser.add_argument('journey', choices=['menus', 'saves', 'setup'])
     args = parser.parse_args()
     require_test_budget()
     os.umask(0o077)
@@ -158,6 +191,8 @@ def main():
             playtest.menus()
         elif args.journey == 'saves':
             playtest.saves()
+        elif args.journey == 'setup':
+            playtest.setup()
         playtest.report()
 
 

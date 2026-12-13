@@ -129,16 +129,15 @@ def stage(go):
     print('Staged verified loader, Unity base libraries, plugin, licenses, and corresponding sources.', flush=True)
 
 
-def build(go):
+def build(go, *, lab_client=False):
     WORK.mkdir(parents=True, exist_ok=True)
-    DIST.mkdir(exist_ok=True)
     env = dict(os.environ, CGO_ENABLED='0', GOARCH='amd64', GOMAXPROCS='2',
                GOCACHE=str(PROJECT / '.lab/go-cache'), GOMODCACHE=str(PROJECT / '.lab/go-mod'),
                GOPATH=str(PROJECT / '.lab/go'), GOTOOLCHAIN='local')
     executables = {}
-    for platform in ('linux', 'windows'):
+    for platform in (('linux',) if lab_client else ('linux', 'windows')):
         name = 'Root Six Player.exe' if platform == 'windows' else 'Root Six Player'
-        target = WORK / name
+        target = WORK / ('lab-client' if lab_client else name)
         flags = '-s -w' + (' -H=windowsgui' if platform == 'windows' else '')
         resource = None
         compiler = shutil.which('x86_64-w64-mingw32-windres') if platform == 'windows' else None
@@ -157,6 +156,10 @@ def build(go):
             if resource is not None:
                 resource.unlink(missing_ok=True)
         executables[platform] = target
+    if lab_client:
+        print('Built the isolated Linux test client. Release packages are unchanged.', flush=True)
+        return
+    DIST.mkdir(exist_ok=True)
     windows = executables['windows']
     installer = build_installer(PROJECT, WORK, windows, VERSION)
     check_installer(installer, windows, sha256)
@@ -179,16 +182,18 @@ def build(go):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--stage', action='store_true', help='Prepare embedded payload without compiling or replacing dist packages.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--stage', action='store_true', help='Prepare embedded payload without compiling or replacing dist packages.')
+    mode.add_argument('--lab-client', action='store_true', help='Build the embedded Linux test client without creating release packages.')
     parser.add_argument('--github-hosted', action='store_true', help='Build on an isolated GitHub-hosted runner.')
     args = parser.parse_args()
-    require_build_budget(args.github_hosted)
+    require_build_budget(args.github_hosted and not args.lab_client)
     go = shutil.which('go')
     if go is None:
         raise RuntimeError('Go is not installed. Install the Go toolchain before building the launcher.')
     stage(go)
     if not args.stage:
-        build(go)
+        build(go, lab_client=args.lab_client)
 
 
 def require_build_budget(github_hosted):

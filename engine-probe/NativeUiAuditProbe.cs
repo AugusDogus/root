@@ -62,6 +62,8 @@ internal static class NativeUiAuditProbe
                 .Select(landing => new
                 {
                     sceneLoaded = landing.Prompt?.SceneLoaded,
+                    ready = landing.GetComponent<LandingPromptAnims>() is not { } animation ||
+                        animation.sceneLoaded(animation.requiredScene),
                     visible = landing.GetComponentsInChildren<Graphic>().Any(graphic => graphic.enabled &&
                         graphic.canvasRenderer.GetInheritedAlpha() > .01f && !graphic.canvasRenderer.cull)
                 }).ToArray(),
@@ -132,11 +134,29 @@ internal static class NativeUiAuditProbe
     private static object? Setup()
     {
         var setup = Object.FindObjectOfType<ConfigureOnlineGamePromptBehaviour>();
-        if (setup == null || setup.Prompt == null || setup.playerSlots.Length != 6) return null;
+        if (setup == null || setup.Prompt == null || setup.playerSlots.Length != 6 || setup.Prompt.PlayerSlots.Count != 6)
+            return null;
+        var details = Object.FindObjectOfType<ConfigureGameDetailsPromptBehaviour>();
+        var picker = Object.FindObjectOfType<PlayerConfigurationPromptBehaviour>();
         return new
         {
             setup.Prompt.SceneLoaded,
-            detailsOpen = Object.FindObjectOfType<ConfigureGameDetailsPromptBehaviour>() != null,
+            detailsOpen = details != null,
+            buttons = Buttons(setup, "P_ui_MenuButtonsReset", "P_ui_MenuButtons", "P_ui_MenuButtonsBack", "GameSettingsButton"),
+            settings = details == null ? null : new
+            {
+                buttons = Buttons(details, "Button_Confirm", "Button_Back"),
+                toggles = details.GetComponentsInChildren<Toggle>()
+                    .Select(toggle => new { toggle.name, toggle.isOn, bounds = Button(toggle) }).ToArray()
+            },
+            picker = picker == null || !picker.initialized ? null : new
+            {
+                buttons = Buttons(picker),
+                factions = picker.factionToggles.ToArray().Where(item => item.toggle != null && item.toggle.gameObject.activeInHierarchy)
+                    .Select(item => new { name = item.faction.ToString(), item.toggle.isOn, bounds = Button(item.toggle) }).ToArray(),
+                controllers = picker.playerTypeToggles.ToArray().Where(item => item.toggle != null && item.toggle.gameObject.activeInHierarchy)
+                    .Select(item => new { name = item.type.ToString(), item.toggle.isOn, bounds = Button(item.toggle) }).ToArray()
+            },
             slots = Enumerable.Range(0, 6).Select(index =>
             {
                 var slot = setup.Prompt.PlayerSlots[index];
@@ -145,15 +165,19 @@ internal static class NativeUiAuditProbe
                 {
                     controller = slot.GetOne<tuber.client.data.PlayerTypeData>().Type.ToString(),
                     faction = slot.GetOne<tuber.client.match.data.FactionData>().ToString(),
+                    allowed = slot.GetOne<tuber.client.match.data.AllowedRandomFactionsData>().AllowedFactions.Select(faction => (int)faction).ToArray(),
                     locks.FactionLocked, locks.PlayerTypeLocked,
-                    buttons = setup.playerSlots[index].GetComponentsInChildren<Button>()
-                        .Select(button => new { button.name, bounds = Button(button) }).ToArray(),
+                    buttons = Buttons(setup.playerSlots[index]),
                     labels = setup.playerSlots[index].GetComponentsInChildren<TMPro.TMP_Text>()
                         .Select(text => new { text.name, text.fontSize, text.isTextTruncated, bounds = Rectangle(text.rectTransform) }).ToArray()
                 };
             }).ToArray()
         };
     }
+
+    private static object[] Buttons(Component view, params string[] names) =>
+        view.GetComponentsInChildren<Button>().Where(button => names.Length == 0 || names.Contains(button.name))
+            .Select(button => new { button.name, bounds = Button(button) }).ToArray();
 
     private static void Execute(JsonElement command, string output)
     {
@@ -285,7 +309,7 @@ internal static class NativeUiAuditProbe
         return new
         {
             x = center.x, y = Screen.height - center.y, width = points.Max(p => p.x) - points.Min(p => p.x),
-            height = points.Max(p => p.y) - points.Min(p => p.y), enabled = button.interactable,
+            height = points.Max(p => p.y) - points.Min(p => p.y), enabled = button.IsInteractable(),
             visibleWidth = Math.Max(0, Math.Min(Screen.width, right) - Math.Max(0, left)),
             visibleHeight = Math.Max(0, Math.Min(Screen.height, top) - Math.Max(0, bottom)),
             inside = points.All(p => p.x >= 0 && p.x <= Screen.width && p.y >= 0 && p.y <= Screen.height),

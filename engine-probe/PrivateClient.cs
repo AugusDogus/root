@@ -1,5 +1,3 @@
-using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 using BepInEx.Logging;
 using Canis.json;
@@ -286,25 +284,9 @@ internal sealed class PrivateClient
 
     private JsonElement Exchange(object request)
     {
-        using var client = new TcpClient();
-        client.ConnectAsync("127.0.0.1", port).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-        client.ReceiveTimeout = 5000;
-        client.SendTimeout = 5000;
-        using var stream = client.GetStream();
-        stream.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n"));
-        using var buffer = new MemoryStream();
-        while (buffer.Length < 4 * 1024 * 1024)
-        {
-            var value = stream.ReadByte();
-            if (value == '\n')
-            {
-                using var response = JsonDocument.Parse(buffer.ToArray());
-                return response.RootElement.Clone();
-            }
-            if (value < 0) throw new IOException("Private host closed its response before the newline.");
-            buffer.WriteByte((byte)value);
-        }
-        throw new InvalidDataException("Private host response exceeded 4 MiB.");
+        var reply = AuthorityWire.Exchange(port, JsonSerializer.SerializeToUtf8Bytes(request));
+        using var response = JsonDocument.Parse(reply);
+        return response.RootElement.Clone();
     }
 
     private void Launch(JsonElement response)

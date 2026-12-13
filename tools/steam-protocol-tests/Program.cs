@@ -10,6 +10,7 @@ void Reject(Action action, string detail)
 }
 MatchSetupTests.Run();
 SeatHistoryTests.Run();
+AuthorityWireTests.Run();
 RecoveryTests.Run();
 LobbyTests.Run();
 ChatTests.Run();

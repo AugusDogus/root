@@ -133,25 +133,7 @@ internal sealed class SteamHost : IDisposable
     {
         try
         {
-            using var client = new TcpClient();
-            client.ConnectAsync("127.0.0.1", authorityPort).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-            client.ReceiveTimeout = 5000;
-            client.SendTimeout = 5000;
-            using var stream = client.GetStream();
-            stream.Write(request);
-            stream.WriteByte((byte)'\n');
-            using var output = new MemoryStream();
-            var buffer = new byte[8192];
-            while (output.Length <= SteamFrames.MaxResponse)
-            {
-                var read = stream.Read(buffer);
-                if (read == 0) throw new IOException("Private authority closed its response.");
-                var end = Array.IndexOf(buffer, (byte)'\n', 0, read);
-                output.Write(buffer, 0, end < 0 ? read : end);
-                if (output.Length > SteamFrames.MaxResponse) break;
-                if (end >= 0) return output.ToArray();
-            }
-            throw new InvalidDataException("Native response exceeds 4 MiB.");
+            return AuthorityWire.Exchange(authorityPort, request);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or SocketException or TimeoutException)
         {

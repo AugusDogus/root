@@ -294,20 +294,8 @@ internal static class LoopbackProbe
         return root.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out value);
     }
 
-    private static string ReadRequest(NetworkStream stream)
-    {
-        using var buffer = new MemoryStream();
-        while (buffer.Length < 65536)
-        {
-            var next = stream.ReadByte();
-            if (next == '\n')
-                return new UTF8Encoding(false, true).GetString(buffer.ToArray());
-            if (next < 0)
-                throw new InvalidDataException("Request ended before its newline.");
-            buffer.WriteByte((byte)next);
-        }
-        throw new InvalidDataException("Request exceeds 64 KiB.");
-    }
+    private static string ReadRequest(NetworkStream stream) =>
+        new UTF8Encoding(false, true).GetString(AuthorityWire.ReadLine(stream, SteamFrames.MaxRequest));
 
     private static void WriteReply(NetworkStream stream, object reply)
     {

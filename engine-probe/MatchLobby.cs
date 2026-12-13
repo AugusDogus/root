@@ -6,9 +6,11 @@ internal sealed record SeatStatus(int Seat, string Name, string State, bool Read
 
 internal sealed class MatchLobby
 {
-    private readonly DateTime[] seen = new DateTime[6];
+    private readonly Func<long> milliseconds;
+    private readonly long?[] seen = new long?[6];
     private readonly bool[] ready = new bool[6];
     private readonly string[] names = Enumerable.Repeat("", 6).ToArray();
+    public MatchLobby(Func<long>? clock = null) => milliseconds = clock ?? (() => Environment.TickCount64);
     public static SeatStatus[] Parse(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != 6)
@@ -20,7 +22,17 @@ internal sealed class MatchLobby
                 throw new InvalidDataException("The host returned invalid seat details. Rejoin using the same mod release as the host.");
         return seats;
     }
-    public static string CleanName(string value) => new(value.Where(character => !char.IsControl(character)).Take(64).ToArray());
+    public static string CleanName(string value)
+    {
+        var result = new System.Text.StringBuilder(64);
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (System.Text.Rune.IsControl(rune)) continue;
+            if (result.Length + rune.Utf16SequenceLength > 64) break;
+            result.Append(rune);
+        }
+        return result.ToString();
+    }
     public void SetName(int seat, string name)
     {
         if (names[seat] != name) ready[seat] = false;
@@ -32,13 +44,13 @@ internal sealed class MatchLobby
         ready[seat] = false;
         seen[seat] = default;
     }
-    public void Touch(int seat) => seen[seat] = DateTime.UtcNow;
-    public bool Connected(int seat) => seen[seat] != default && DateTime.UtcNow - seen[seat] <= TimeSpan.FromSeconds(15);
+    public void Touch(int seat) => seen[seat] = milliseconds();
+    public bool Connected(int seat) => seen[seat] is { } last && milliseconds() - last <= 15_000;
     public void SetReady(int seat, bool value) { ready[seat] = value; Touch(seat); }
     public SeatStatus[] Status(MatchSetup setup, Func<int, bool> resigned) => Enumerable.Range(0, 6).Select(seat =>
         new SeatStatus(seat + 1, MatchSetup.FactionName(setup.Factions[seat]) + (string.IsNullOrEmpty(names[seat]) ? "" : $": {names[seat]}"),
             MatchSetup.IsClockwork(setup.Factions[seat]) ? "Clockwork bot"
             : setup.AI[seat] is { } difficulty ? $"AI · {difficulty}" : resigned(seat) ? "Resigned"
-            : seen[seat] == default ? "Waiting" : DateTime.UtcNow - seen[seat] > TimeSpan.FromSeconds(15) ? "Disconnected" : "Connected",
+            : seen[seat] is null ? "Waiting" : Connected(seat) ? "Connected" : "Disconnected",
             ready[seat])).ToArray();
 }

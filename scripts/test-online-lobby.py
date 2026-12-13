@@ -15,6 +15,48 @@ from test_diagnostics import Diagnostics, atomic_json
 from native_launcher_test import online_session
 
 from native_window import NativeWindow
+from playtest import layout_errors
+
+
+def check_invitations(window, lab, wait, capture):
+    if not window.command('capture').get('simulatedInvitations'):
+        raise RuntimeError('This client lacks the isolated invitation fixture. No contacts were opened.')
+
+    def choose(button, screen, evidence=None):
+        window.click_menu(button)
+        wait(lambda: (lab / 'client/native-menu-interactive').read_text() == screen,
+             30, name=f'invitation action {button}')
+        if evidence:
+            capture(f'invite-{evidence}.png')
+        state = window.command('capture')
+        assert state['simulatedInvitations'], 'The isolated directory became unavailable'
+        assert not (problems := layout_errors(state)), problems
+        return state['matchControls']
+
+    controls = choose('Invite friends', 'seats', 'seats')
+    assert controls == ['Seat 2', 'Back to lobby'], 'Only one guest seat should accept an invitation'
+    choose('Seat 2', 'friends', 'friends')
+    assert 'Friend 7' in choose('Next', 'friends', 'second-page')
+    choose('Friend 7', 'confirm-invite', 'long-name')
+    assert 'Friend 7' in choose('Cancel', 'friends')
+    choose('Previous', 'friends')
+    choose('Friend 1', 'confirm-invite')
+    choose('Send invitation', 'invitation-failed', 'failed')
+    choose('Manage seats', 'seats')
+    choose('Seat 2', 'friends')
+    choose('Friend 2', 'confirm-invite')
+    choose('Send invitation', 'invitation-result', 'sent')
+    choose('Manage seats', 'seats', 'reserved')
+    choose('Seat 2', 'invitation', 'existing')
+    choose('Invite again', 'invitation-result')
+    choose('Manage seats', 'seats')
+    choose('Seat 2', 'invitation')
+    choose('Reassign', 'confirm', 'reassign')
+    choose('Cancel', 'invitation')
+    choose('Reassign', 'confirm')
+    choose('Confirm', 'friends')
+    choose('Back', 'seats')
+    choose('Back to lobby', 'lobby')
 
 
 def main():
@@ -55,6 +97,7 @@ def main():
                 window.capture(PROJECT / 'results' / name)
                 if diagnostics.directory is not None:
                     shutil.copy2(PROJECT / 'results' / name, diagnostics.directory / name)
+                    atomic_json(diagnostics.directory / (Path(name).stem + '-ui.json'), window.state())
                     state = output / 'communication-state.json'
                     if state.exists():
                         shutil.copy2(state, diagnostics.directory / (Path(name).stem + '-state.json'))
@@ -106,6 +149,17 @@ def main():
             assert host['setup']['EnableBluff'] is True
             assert host['setup']['AI'] == expected_ai
             assert request(0, 'lobby-start')['error'] == 'PlayersMissing'
+            if '--invitations' in sys.argv:
+                check_invitations(window, lab, wait, capture)
+                request(1, 'join', name='Replacement fixture')
+                wait(lambda: 'Invite friends' not in window.state()['matchControls'],
+                     30, name='hide invitations when the last seat connects')
+                assert request(0, 'lobby-start')['error'] == 'PlayersMissing'
+                assert request(1, 'lobby-join', metadata={'Faction': guest_faction})['canStart']
+                wait(lambda: native_state('lobby-state.json').get('startEnabled'), 30, name='start available after confirmation')
+                capture('invite-joined.png')
+                print('Simulated invitations, failure, resend and replacement passed. No real invitations sent.', flush=True)
+                return
             if '--navigation-only' in sys.argv:
                 wait(lambda: len(native_state('scene-state.json')) == 6 and
                      all(len(figure['models']) == 1 for figure in native_state('scene-state.json')),

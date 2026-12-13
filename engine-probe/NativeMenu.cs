@@ -20,8 +20,8 @@ internal sealed class NativeMenu
     private NativeLobbyFlow? lobby;
     private NativeChat? chat;
     private MatchSetup hostedSetup = new();
-    private readonly Func<(ulong Id, string Name)[]> friends;
-    private readonly Func<int, ulong, string> invite;
+    private NativeInvitationMenu? invitations;
+    private bool inviteVisible;
     private readonly Func<bool?> overlayEnabled;
     internal NativeMenuView View { get; }
     private readonly NativeSaveMenu saves;
@@ -35,10 +35,11 @@ internal sealed class NativeMenu
     private NativeMatchMenu? matchMenu;
     public string Screen { get; private set; } = "";
     public bool IsPlaying => playing;
-    public void AttachMatch(PrivateClient client, Func<SeatStatus[]> roster, Func<int, bool>? release, Action returnHome)
+    public void AttachMatch(PrivateClient client, HostTable? host, Action returnHome)
     {
         PrivatePlaytestContent.Install();
-        matchMenu = new(this, client, roster, release, returnHome);
+        invitations = host is null ? null : new(this, host, client);
+        matchMenu = new(this, client, host, returnHome);
         chat?.Dispose();
         chat = new NativeChat(client.SendChat);
         client.ChatChanged = chat.Apply;
@@ -47,23 +48,28 @@ internal sealed class NativeMenu
             ["OwnedProducts"] = tuber.canis.PackerUtils.EnumCollectionToInt32HexString(tuber_canis.data.TuberIAPUtilities.OwnedProducts()),
             ["clientVersion"] = Application.version, ["clientPlatform"] = Application.platform.ToString()
         };
-        lobby = new(client.LobbyCommand, returnHome, chat.Attach);
+        lobby = new(client.LobbyCommand, returnHome, chat.Attach, () => host?.GuestsPresent() == true);
         client.LobbyRejected = lobby.RejectJoin;
         client.LobbyChanged = response =>
         {
             hostedSetup = client.Setup;
             hosting = client.Seat == 1;
             waitingForPlayers = true;
-            if (Screen == "connecting") LobbyToolbar();
+            if (Screen == "connecting" || Screen == "lobby" && inviteVisible != (invitations?.Available == true))
+                LobbyToolbar();
             lobby.Apply(response);
+            if (Screen == "releasing" && response.TryGetProperty("releasedSeat", out var released) &&
+                released.ValueKind == System.Text.Json.JsonValueKind.Number && released.TryGetInt32(out var seat))
+                invitations?.Choose(seat + 1);
         };
         client.LobbyStarted = () => { waitingForPlayers = false; lobby.Dispose(); Connecting("Starting the match…", "Opening the board."); };
     }
     private void LobbyToolbar()
     {
         Begin(false, "lobby");
-        if (hosting && Enumerable.Range(1, 5).Any(hostedSetup.IsHumanSeat))
-            View.Button("Invite friends", -325, 10, 240, 54, Seats, right: true);
+        inviteVisible = invitations?.Available == true;
+        if (inviteVisible && invitations is { } panel)
+            View.Button("Invite friends", -325, 10, 240, 54, panel.Seats, right: true);
     }
     public void ReturnToBoard() => Toolbar();
     public void ShowLanding()
@@ -82,12 +88,13 @@ internal sealed class NativeMenu
         Destroy(); Screen = ""; landing = null; chat = null; lobby = null; matchMenu = null;
         playing = false; hosting = false; waitingForPlayers = false; failure = null; nextFind = 0;
         reportedInteractive = null;
+        invitations = null; inviteVisible = false;
     }
-    public void InviteSeat(int seat) => Friends(seat, friends(), 0);
+    public void InviteSeat(int seat) => invitations?.Choose(seat);
 
-    public NativeMenu(string lab, Action<string?, MatchSetup, string?> startHost, Func<(ulong, string)[]> friends, Func<int, ulong, string> invite, Func<bool?> overlayEnabled)
+    public NativeMenu(string lab, Action<string?, MatchSetup, string?> startHost, Func<bool?> overlayEnabled)
     {
-        this.lab = lab; this.startHost = startHost; this.friends = friends; this.invite = invite;
+        this.lab = lab; this.startHost = startHost;
         this.overlayEnabled = overlayEnabled;
         View = new NativeMenuView(error => Error(error));
         saves = new NativeSaveMenu(this, Path.GetFullPath(Path.Combine(lab, "..")), name => Host(name));
@@ -242,43 +249,6 @@ internal sealed class NativeMenu
         if (page.activeSelf == covered) page.SetActive(!covered);
     }
 
-    private void Seats()
-    {
-        Dialog("seats", "Invite Steam friends", 820, 50, 750, "S_icon_FriendInvSent");
-        View.Text("Choose a seat for your friend.", 300, 140, 680, 45, 24);
-        for (var index = 0; index < 5; index++)
-        {
-            var seat = index + 2;
-            if (!hostedSetup.IsHumanSeat(seat - 1)) continue;
-            View.Button(hostedSetup.Factions[seat - 1] == 4 ? $"Open seat {seat}" : MatchSetup.FactionName(hostedSetup.Factions[seat - 1]),
-                380, 195 + index * 72, 520, 60, () => Friends(seat, friends(), 0));
-        }
-        View.Button(playing ? "Back to game" : "Back to lobby", 460, 675, 360, 60, Toolbar);
-    }
-
-    private void Friends(int seat, (ulong Id, string Name)[] people, int offset)
-    {
-        var heading = hostedSetup.Factions[seat - 1] == 4 ? $"Invite to seat {seat}" : $"Invite as {MatchSetup.FactionName(hostedSetup.Factions[seat - 1])}";
-        Dialog("friends", heading, 860, 42, 758, "S_icon_FriendInvSent");
-        View.Text("Your friend needs to have Six Player open.", 300, 140, 680, 50, 23);
-        if (people.Length == 0) View.Text("No Steam friends found. Check Steam and try again.", 300, 240, 680, 110, 25);
-        for (var index = offset; index < Math.Min(offset + 5, people.Length); index++)
-        {
-            var person = people[index];
-            View.Button(person.Name, 344, 200 + (index - offset) * 70, 592, 60, () => InvitationResult(invite(seat, person.Id)), Style.Row, id: $"Friend {index + 1}");
-        }
-        Paging(offset, people.Length, next => Friends(seat, people, next));
-        View.Button("Back", 460, 675, 360, 60, Seats);
-    }
-
-    private void InvitationResult(string result)
-    {
-        Dialog("invitation-result", "Steam invitation", 820, 115, 695, "S_icon_FriendInvSent");
-        View.Text(result, 280, 240, 720, 180, 28);
-        View.Button("Invite another friend", 420, 475, 440, 65, Seats);
-        View.Button(playing ? "Back to game" : "Back to lobby", 460, 580, 360, 60, Toolbar);
-    }
-
     public void Notice(string title, string message)
     {
         Dialog("notice", title, 960, 100, 710, "S_icon_Info");
@@ -312,12 +282,6 @@ internal sealed class NativeMenu
             if (confirmation != null) confirmation.text = "Copied. Paste this when reporting the problem.";
         });
         confirmation = View.Text("No saves, chat, or invitation details are copied.", x - 25, y + 57, 410, 32, 16);
-    }
-
-    private void Paging(int offset, int count, Action<int> select)
-    {
-        if (offset > 0) View.Button("Previous", 380, 575, 245, 55, () => select(offset - 5));
-        if (offset + 5 < count) View.Button("Next", 655, 575, 245, 55, () => select(offset + 5));
     }
 
     internal void Begin(bool dim, string screen)

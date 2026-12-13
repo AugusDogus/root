@@ -72,6 +72,7 @@ def main():
             assert request(1, 'lobby-join', metadata={'Faction': 'EyrieDynasties'})['ok']
             assert request(0, 'poll')['canStart']
             released = request(0, 'lobby-release', target=1)
+            assert released['releasedSeat'] == 1 and request(0, 'poll', after=0)['releasedSeat'] is None
             assert not released['canStart'] and released['setup']['Factions'][1] == 4
             assert released['lobby'][1]['State'] == 'Waiting' and 'Friend fixture' not in released['lobby'][1]['Name']
             assert request(1, 'poll')['error'] == 'NotInLobby'

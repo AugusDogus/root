@@ -5,17 +5,17 @@ internal sealed class NativeMatchMenu
 {
     private readonly NativeMenu menu;
     private readonly PrivateClient client;
-    private readonly Func<SeatStatus[]> roster;
-    private readonly Func<int, bool>? release;
+    private readonly HostTable? host;
+    private SeatStatus[] Roster() => host?.Roster() ?? client.Lobby;
     private readonly Action returnHome;
     private float refreshAt;
     private bool resultsShown;
     private bool transitioning;
     private SeatStatus[] displayedSeats = Array.Empty<SeatStatus>();
 
-    public NativeMatchMenu(NativeMenu menu, PrivateClient client, Func<SeatStatus[]> roster, Func<int, bool>? release, Action returnHome)
+    public NativeMatchMenu(NativeMenu menu, PrivateClient client, HostTable? host, Action returnHome)
     {
-        this.menu = menu; this.client = client; this.roster = roster; this.release = release; this.returnHome = returnHome;
+        this.menu = menu; this.client = client; this.host = host; this.returnHome = returnHome;
         client.ConfirmResignation = ConfirmResign;
     }
 
@@ -47,7 +47,7 @@ internal sealed class NativeMatchMenu
         if (menu.Screen == "match" && now >= refreshAt)
         {
             refreshAt = now + 2;
-            if (!roster().SequenceEqual(displayedSeats)) Show();
+            if (!Roster().SequenceEqual(displayedSeats)) Show();
         }
     }
 
@@ -55,14 +55,15 @@ internal sealed class NativeMatchMenu
     {
         menu.Dialog("match", "Your table", 1180, 20, 780, "S_icon_PlayerIcon");
         menu.DiagnosticsButton(106, 590);
-        displayedSeats = roster();
+        displayedSeats = Roster();
         foreach (var seat in displayedSeats)
         {
             var y = 123 + (seat.Seat - 1) * 71;
             menu.View.Text($"{seat.Seat}. {seat.Name}", 80, y, 550, 55, 23);
             menu.View.Text(seat.State, 640, y, 290, 55, 21);
-            if (release is not null && seat.Seat != 1 && seat.State is "Disconnected" or "Waiting")
-                menu.View.Button("Reassign", 955, y, 245, 50, () => ConfirmRelease(seat.Seat));
+            if (host is not null && HostTable.CanInvite(seat))
+                menu.View.Button(seat.State == "Waiting" ? "Invite" : "Manage", 955, y, 245, 50,
+                    () => menu.InviteSeat(seat.Seat), id: $"Invite {seat.Seat}");
         }
         var self = client.Lobby.FirstOrDefault(seat => seat.Seat == client.Seat);
         if (!client.GameOver && self?.State != "Resigned")
@@ -71,7 +72,7 @@ internal sealed class NativeMatchMenu
         }
         if (client.GameOver) menu.View.Button("Results", 494, 590, 286, 55, Results);
         menu.View.Button("Return to menu", 803, 590, 350, 55, () => Confirm("Return to the menu?",
-            release is null ? "You will leave this table. The host can invite you again."
+            host is null ? "You will leave this table. The host can invite you again."
                 : "This stops the match for everyone. Saved moves are kept, but any active turn timer keeps running. Resume later and send new invitations.", returnHome));
         menu.View.Button("Back to game", 450, 700, 380, 55, menu.ReturnToBoard);
     }
@@ -86,13 +87,6 @@ internal sealed class NativeMatchMenu
         Confirm("Resign from this match?",
             "Root's AI will take over your faction. This cannot be undone. You can stay to watch the match.", client.Resign);
     }
-
-    private void ConfirmRelease(int seat) => Confirm("Reassign this seat?",
-        "The previous invitation will stop working. Choose the friend who will take over this faction.", () =>
-        {
-            if (release?.Invoke(seat) == true) menu.InviteSeat(seat);
-            else menu.Notice("Seat is still connected", "Wait for the player to disconnect and any pending move to finish, then try again.");
-        });
 
     private void Confirm(string title, string detail, Action action)
     {

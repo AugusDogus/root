@@ -24,6 +24,7 @@ internal sealed class NativeLobbyFlow : IDisposable
     private readonly Action<string, Dictionary<string, string>?> send;
     private readonly Action leave;
     private readonly Action<GameObject> attachChat;
+    private readonly Func<bool> guestsPresent;
     private WaitingForPlayersPrompt? prompt;
     private DisplayTuberPrompt? command;
     private GameID? gameId;
@@ -39,8 +40,10 @@ internal sealed class NativeLobbyFlow : IDisposable
     private TMPro.TMP_Text? startLabel;
     private TMPro.TMP_Text? leaveLabel;
 
-    public NativeLobbyFlow(Action<string, Dictionary<string, string>?> send, Action leave, Action<GameObject> attachChat)
-    { this.send = send; this.leave = leave; this.attachChat = attachChat; }
+    private bool MayStart => host && joined && canStart && guestsPresent();
+
+    public NativeLobbyFlow(Action<string, Dictionary<string, string>?> send, Action leave, Action<GameObject> attachChat, Func<bool> guestsPresent)
+    { this.send = send; this.leave = leave; this.attachChat = attachChat; this.guestsPresent = guestsPresent; }
 
     public void Apply(JsonElement response)
     {
@@ -175,7 +178,7 @@ internal sealed class NativeLobbyFlow : IDisposable
     {
         if (!Owns(__instance) || active is not { } flow) return;
         __instance.startEarlyButton.gameObject.SetActive(flow.host && flow.joined);
-        __instance.startEarlyButton.interactable = flow.canStart;
+        __instance.startEarlyButton.interactable = flow.MayStart;
         // The native Leave action just releases the faction in a private
         // lobby. Keep Back available even with a complete or AI-only roster.
         if (!__instance.backButton.gameObject.activeSelf) __instance.backButton.gameObject.SetActive(true);
@@ -185,7 +188,7 @@ internal sealed class NativeLobbyFlow : IDisposable
     private static bool Start(WaitingForPlayersPromptBehaviour __instance)
     {
         if (!Owns(__instance) || active is not { } flow) return true;
-        if (flow.host && flow.canStart) flow.send("lobby-start", null);
+        if (flow.MayStart) flow.send("lobby-start", null);
         return false;
     }
     private static bool Leave(WaitingForPlayersPromptBehaviour __instance)

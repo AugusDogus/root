@@ -3,6 +3,7 @@ using dwd.core.match;
 using lib.src.match.prompt.behaviours;
 using tuber.client.match.behaviours;
 using tuber.client.match.prompt.prompts;
+using tuber.client.menus.prompts;
 using tuber.client.prompt;
 using tuber.client.prompt.commands;
 using UnityEngine;
@@ -53,11 +54,14 @@ internal static class NativeUiAuditProbe
         {
             sequence, error, frame = Time.renderedFrameCount, width = Screen.width, height = Screen.height,
             platform = dwd.core.platformdependent.PlatformUtil.CurrentPlatformAsString,
+            simulatedInvitations = HostTable.TestDirectory,
+            setup = Setup(),
             waitingRoom = Object.FindObjectOfType<tuber.client.menus.prompts.WaitingForPlayersPromptBehaviour>() != null,
             setupScene = Object.FindObjectOfType<tuber.client.menus.prompts.ConfigureGameScenePromptBehaviour>() != null,
             landingPrompts = Object.FindObjectsOfType<tuber.client.menus.prompts.LandingPromptBehaviour>()
                 .Select(landing => new
                 {
+                    sceneLoaded = landing.Prompt?.SceneLoaded,
                     visible = landing.GetComponentsInChildren<Graphic>().Any(graphic => graphic.enabled &&
                         graphic.canvasRenderer.GetInheritedAlpha() > .01f && !graphic.canvasRenderer.cull)
                 }).ToArray(),
@@ -123,6 +127,32 @@ internal static class NativeUiAuditProbe
         var path = Path.Combine(output, "ui-audit-state.json");
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(snapshot, JsonOptions));
         File.Move(path + ".tmp", path, true);
+    }
+
+    private static object? Setup()
+    {
+        var setup = Object.FindObjectOfType<ConfigureOnlineGamePromptBehaviour>();
+        if (setup == null || setup.Prompt == null || setup.playerSlots.Length != 6) return null;
+        return new
+        {
+            setup.Prompt.SceneLoaded,
+            detailsOpen = Object.FindObjectOfType<ConfigureGameDetailsPromptBehaviour>() != null,
+            slots = Enumerable.Range(0, 6).Select(index =>
+            {
+                var slot = setup.Prompt.PlayerSlots[index];
+                var locks = slot.GetOne<tuber.client.data.PlayerSlotLockData>();
+                return new
+                {
+                    controller = slot.GetOne<tuber.client.data.PlayerTypeData>().Type.ToString(),
+                    faction = slot.GetOne<tuber.client.match.data.FactionData>().ToString(),
+                    locks.FactionLocked, locks.PlayerTypeLocked,
+                    buttons = setup.playerSlots[index].GetComponentsInChildren<Button>()
+                        .Select(button => new { button.name, bounds = Button(button) }).ToArray(),
+                    labels = setup.playerSlots[index].GetComponentsInChildren<TMPro.TMP_Text>()
+                        .Select(text => new { text.name, text.fontSize, text.isTextTruncated, bounds = Rectangle(text.rectTransform) }).ToArray()
+                };
+            }).ToArray()
+        };
     }
 
     private static void Execute(JsonElement command, string output)

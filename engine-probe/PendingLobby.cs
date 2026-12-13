@@ -122,6 +122,7 @@ internal sealed class PendingLobby
             if (!input.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.Number ||
                 !target.TryGetInt32(out var index) || index < 1 || index >= request.NumberOfPlayers) return Error("InvalidRequest");
             Release(index);
+            return View(seat, input, index);
         }
         else if (op == "lobby-leave")
         {
@@ -169,7 +170,7 @@ internal sealed class PendingLobby
         return View(seat, input);
     }
 
-    public object View(int seat, JsonElement input = default)
+    public object View(int seat, JsonElement input = default, int? releasedSeat = null)
     {
         var metadata = new DWDPendingGameMetadata
         {
@@ -188,7 +189,7 @@ internal sealed class PendingLobby
         {
             ok = true, phase = "lobby", seat, account = players[seat].accountID.ToString(),
             serverTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            setup, canStart = CanStart, lobby = presence.Status(setup, _ => false),
+            setup, canStart = CanStart, releasedSeat, lobby = presence.Status(setup, _ => false),
             chat = input.ValueKind == JsonValueKind.Object ? chat.Read(input) : new ChatUpdate(chat.Version, chat.Messages),
             pendingGame = JsonSerializer.Deserialize<JsonElement>(JSON.ToJSON(metadata, false))
         };

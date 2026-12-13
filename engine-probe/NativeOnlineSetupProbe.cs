@@ -167,6 +167,10 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
                     startVisible = waiting.startEarlyButton.gameObject.activeInHierarchy,
                     startEnabled = waiting.startEarlyButton.interactable,
                     backVisible = waiting.backButton.gameObject.activeInHierarchy,
+                    leaveVisible = waiting.leaveButton.gameObject.activeInHierarchy,
+                    plainNames = waiting.GetComponentsInChildren<tuber.client.dataRenderers.PendingGamePlayerNameRenderer>()
+                        .Where(renderer => renderer.model?.PlayerAccountID != null)
+                        .All(renderer => !renderer.text.richText && !renderer.text.text.Contains("<color=")),
                     leaveAction = waiting.leaveButton.GetComponentInChildren<TMPro.TMP_Text>(true)?.text,
                     joinEnabled = waiting.joinButton.interactable,
                     local = Enumerable.Range(0, waiting.Prompt.PlayerSlots.Count).Select(index => waiting.Prompt.PlayerSlots[index])

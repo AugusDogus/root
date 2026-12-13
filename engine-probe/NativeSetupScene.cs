@@ -25,7 +25,7 @@ internal static class NativeSetupScene
         if (view.playerSlots.Length == 6) return;
         var original = view.playerSlots.ToArray();
         var positions = original.Select(slot => slot.transform.localPosition).ToArray();
-        var scale = original[0].transform.localScale * 0.7f;
+        var scale = original[0].transform.localScale * .765f;
         foreach (var spacing in view.GetComponentsInChildren<PlayerSlotSpacingRenderer>(true)) spacing.enabled = false;
         var slots = original.ToList();
         var template = original[^1];
@@ -47,7 +47,8 @@ internal static class NativeSetupScene
             slots.Add(clone.GetComponent<SubscriptionProvider>());
         }
         view.playerSlots = slots.ToArray();
-        var margin = (positions[^1] - positions[0]) * 0.05f;
+        // Match the spacing of the six selectable plaques on the shared rail.
+        var margin = (positions[^1] - positions[0]) * .125f;
         for (var index = 0; index < 6; index++)
         {
             slots[index].transform.localPosition = Vector3.Lerp(positions[0] - margin, positions[^1] + margin, index / 5f);

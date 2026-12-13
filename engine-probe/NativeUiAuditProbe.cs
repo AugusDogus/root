@@ -151,6 +151,24 @@ internal static class NativeUiAuditProbe
             },
             picker = picker == null || !picker.initialized ? null : new
             {
+                picker.Prompt.MaxHumans,
+                picker.Prompt.MatchConfigData.RandomFactions,
+                picker.Prompt.MatchConfigData.AdvancedSetup,
+                locks = picker.Prompt.PromptData.TryGetOne<tuber.client.data.PlayerSlotLockData>()?.ToString(),
+                available = picker.Prompt.AvailableFactionsData.Available.data.ToArray().Select(value => (int)value).ToArray(),
+                banned = picker.Prompt.AvailableFactionsData.Banned.data.ToArray().Select(value => (int)value).ToArray(),
+                grids = picker.GetComponentsInChildren<GridLayoutGroup>().Select(grid => new
+                {
+                    grid.name, grid.constraintCount, cell = grid.cellSize.ToString(), spacing = grid.spacing.ToString(),
+                    bounds = Rectangle(grid.GetComponent<RectTransform>())
+                }).ToArray(),
+                scrolls = picker.GetComponentsInChildren<ScrollRect>().Select(scroll => new
+                {
+                    scroll.name, content = scroll.content.name, viewport = Rectangle(scroll.viewport),
+                    size = scroll.content.rect.ToString(), scale = scroll.content.localScale.ToString(),
+                    pivot = scroll.content.pivot.ToString(), position = scroll.content.anchoredPosition.ToString(),
+                    bounds = Rectangle(scroll.content)
+                }).ToArray(),
                 buttons = Buttons(picker),
                 factions = picker.factionToggles.ToArray().Where(item => item.toggle != null && item.toggle.gameObject.activeInHierarchy)
                     .Select(item => new { name = item.faction.ToString(), item.toggle.isOn, bounds = Button(item.toggle) }).ToArray(),
@@ -169,7 +187,8 @@ internal static class NativeUiAuditProbe
                     locks.FactionLocked, locks.PlayerTypeLocked,
                     buttons = Buttons(setup.playerSlots[index]),
                     labels = setup.playerSlots[index].GetComponentsInChildren<TMPro.TMP_Text>()
-                        .Select(text => new { text.name, text.fontSize, text.isTextTruncated, bounds = Rectangle(text.rectTransform) }).ToArray()
+                        .Select(text => new { text.name, text.fontSize, text.isTextTruncated, text.isTextOverflowing,
+                            text.textInfo.lineCount, bounds = Rectangle(text.rectTransform) }).ToArray()
                 };
             }).ToArray()
         };
@@ -183,6 +202,41 @@ internal static class NativeUiAuditProbe
     {
         switch (command.GetProperty("op").GetString())
         {
+            case "setup-options":
+                var setup = Object.FindObjectOfType<ConfigureOnlineGamePromptBehaviour>()
+                    ?? throw new InvalidOperationException("Open the six-player setup first.");
+                var pool = setup.Prompt.PromptData.TryGetOne<tuber.client.data.AvailableFactionsData>();
+                var scene = Object.FindObjectOfType<ConfigureGameScenePromptBehaviour>();
+                var metrics = new
+                {
+                    model = setup.Prompt.PromptData.components.ToArray().Select(component => component.GetIl2CppType().Name).ToArray(),
+                    pool = pool?.Available.data.ToArray().Select(value => (int)value).ToArray(),
+                    banned = pool?.Banned.data.ToArray().Select(value => (int)value).ToArray(),
+                    minimum = lib.data.FactionUtils.MinimumReachForPlayerCount(6),
+                    rules = MatchSetup.PlayerFactions.Select(faction =>
+                    {
+                        var id = (tuber_canis.data.Factions)faction.Id;
+                        return new
+                        {
+                            faction.Id, faction.Name,
+                            reach = lib.data.FactionUtils.reachForFaction.TryGetValue(id, out var value) ? value : -1,
+                            conflicts = lib.data.FactionUtils.mutuallyExclusiveFactions.TryGetValue(id, out var conflicts)
+                                ? conflicts.Select(value => (int)value).ToArray() : Array.Empty<int>()
+                        };
+                    }).ToArray(),
+                    figures = scene?.playerSlots.Select(item => item.transform.localPosition.ToString()).ToArray(),
+                    transforms = setup.playerSlots.Take(2).Select(slot =>
+                        slot.GetComponentsInChildren<RectTransform>().Append(slot.transform.parent.GetComponent<RectTransform>())
+                            .Select(item => new
+                            {
+                                item.name, anchorMin = item.anchorMin.ToString(), anchorMax = item.anchorMax.ToString(),
+                                scale = item.localScale.ToString(), position = item.anchoredPosition.ToString(),
+                                size = item.sizeDelta.ToString(), rect = item.rect.ToString(),
+                                label = item.GetComponent<TMPro.TMP_Text>()?.alignment.ToString()
+                            }).ToArray()).ToArray()
+                };
+                File.WriteAllText(Path.Combine(output, "setup-options.json"), JsonSerializer.Serialize(metrics, JsonOptions));
+                break;
             case "theme":
                 // Only names and measurements, never texture or font data.
                 var theme = new

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Play through private menus on an isolated display, with screenshots and hit tests."""
 import argparse
+import json
 from contextlib import ExitStack
 from itertools import combinations
 import os
@@ -14,6 +15,40 @@ from test_diagnostics import Diagnostics, atomic_json
 
 
 SIZES = [(1280, 800), (1280, 720), (1024, 768), (1920, 810), (1920, 1080)]
+
+
+def setup_errors(setup, height):
+    problems = []
+    if setup.get('detailsOpen'):
+        return problems
+    if picker := setup.get('picker'):
+        viewport = picker['scrolls'][0]['viewport']
+        for option in picker['factions']:
+            bounds = option['bounds']
+            x, y = bounds['x'], height - bounds['y']
+            dx, dy = bounds['width'] / 2, bounds['height'] / 2
+            if (x - dx < viewport['left'] - 1 or x + dx > viewport['right'] + 1 or
+                    y - dy < viewport['bottom'] - 1 or y + dy > viewport['top'] + 1):
+                problems.append(f"{option['name']} extends beyond the visible faction list")
+            if bounds['enabled'] and not bounds['reachable']:
+                problems.append(f"{option['name']} cannot be selected")
+        if picker['maxHumans'] != 6:
+            problems.append('picker retained the four-player limit')
+        return problems
+    right = 0
+    for number, seat in enumerate(setup['slots'], 1):
+        for label in seat['labels']:
+            if label['isTextOverflowing'] or label['isTextTruncated']:
+                problems.append(f"seat {number} clips {label['name']}")
+        for button in seat['buttons']:
+            box = button['bounds']
+            if button['name'] in ('Top', 'Bottom'):
+                if box['x'] - box['width'] / 2 < right - 1:
+                    problems.append(f'seat {number} overlaps its neighbor')
+                right = box['x'] + box['width'] / 2
+            if box['enabled'] and not (box['inside'] and box['reachable']):
+                problems.append(f"seat {number} hides {button['name']}")
+    return problems
 
 
 def layout_errors(state):
@@ -79,6 +114,8 @@ class Playtest:
                       labels=state.get('menuLabels'),
                       controls=[{key: value for key, value in button['bounds'].items() if key != 'topHit'}
                                 for button in state['menuButtons']])
+        if state.get('setup') and not state['matchControls']:
+            record['errors'].extend(setup_errors(state['setup'], height))
         self.records.append(record)
         atomic_json(self.directory / 'layout.json', self.records)
         return record
@@ -126,6 +163,8 @@ class Playtest:
         self.window.click_button(setup_controls, 'P_ui_MenuButtonsReset')
         check('reset human seats', lambda setup: all(slot['controller'] == 'Human' for slot in setup['slots']))
         self.measure('setup-6-humans')
+        self.window.command('setup-options')
+        atomic_json(self.directory / 'setup-options.json', json.loads((self.window.output / 'setup-options.json').read_text()))
         for seat in range(6, 1, -1):
             self.window.click_button(lambda state: state['setup']['slots'][seat - 1]['buttons'], 'Type Forward')
             check(f'change seat {seat} to AI', lambda setup: [slot['controller'] for slot in setup['slots']] ==
@@ -139,6 +178,31 @@ class Playtest:
         self.window.click_button(lambda state: state['setup']['slots'][5]['buttons'], 'EditButton')
         check('edit sixth player', lambda setup: setup['picker'])
         self.measure('setup-sixth-picker')
+        for width, height in [(1280, 720), (1024, 768), (1920, 810), (1280, 800)]:
+            self.resize(width, height)
+            self.measure(f'picker-{width}x{height}')
+        self.window.click_button(lambda state: state['setup']['picker']['factions'], 'WoodlandAlliance')
+        self.window.click_button(lambda state: state['setup']['picker']['buttons'], 'P_ui_MenuButtonsConfirm')
+        check('remember AI faction', lambda setup: not setup['picker'] and
+              setup['slots'][5]['faction'] == 'FactionData: WoodlandAlliance')
+        self.measure('setup-sixth-chosen')
+        self.window.click_button(lambda state: state['setup']['slots'][0]['buttons'], 'EditButton')
+        check('edit host', lambda setup: setup['picker'])
+        self.measure('setup-host-picker')
+        self.window.click_button(lambda state: state['setup']['picker']['factions'], 'EyrieDynasties')
+        self.window.click_button(lambda state: state['setup']['picker']['buttons'], 'P_ui_MenuButtonsConfirm')
+        check('remember host faction', lambda setup: not setup['picker'] and
+              setup['slots'][0]['faction'] == 'FactionData: EyrieDynasties')
+        self.measure('setup-host-chosen')
+        for width, height in [(1280, 720), (1024, 768), (1920, 810), (1920, 1080), (1280, 800)]:
+            self.resize(width, height)
+            self.measure(f'seats-{width}x{height}')
+        self.window.click_button(setup_controls, 'P_ui_MenuButtonsBack')
+        self.wait('home')
+        self.measure('home-after-setup')
+        home = self.window.state()
+        assert not home['setupScene'] and any(prompt['ready'] and prompt['visible'] for prompt in home['landingPrompts']), (
+            'Returning to Home showed the old setup instead of the landing scene')
 
     def saves(self):
         # Force paging without touching existing matches or moving their directory.

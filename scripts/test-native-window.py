@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from native_window import NativeWindow, display_environment, menu_target
-from playtest import layout_errors
+from playtest import layout_errors, setup_errors
 
 
 class WindowTests(unittest.TestCase):
@@ -104,6 +104,15 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(problems(isTextTruncated=True), ['label 1 is clipped'])
         self.assertEqual(problems(isTextOverflowing=True), ['label 1 is clipped'])
         self.assertEqual(problems(bounds=dict(bounds, right=656)), ['label 1 extends outside window'])
+
+    def test_visible_center_does_not_imply_visible_faction(self):
+        viewport = dict(left=30, right=300, bottom=100, top=350)
+        bounds = dict(x=58, y=190, width=80, height=65, enabled=True, reachable=True)
+        setup = dict(picker=dict(maxHumans=6, scrolls=[dict(viewport=viewport)],
+                                 factions=[dict(name='Test', bounds=bounds)]))
+        self.assertEqual(setup_errors(setup, 400), ['Test extends beyond the visible faction list'])
+        bounds['x'] = 80
+        self.assertEqual(setup_errors(setup, 400), [])
 
 
 if __name__ == '__main__':

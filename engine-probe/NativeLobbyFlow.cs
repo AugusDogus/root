@@ -6,6 +6,7 @@ using HarmonyLib;
 using Networking.game;
 using Networking.lobby;
 using tuber.client.data;
+using tuber.client.dataRenderers;
 using tuber.client.menus;
 using tuber.client.menus.prompts;
 using tuber.client.prompt;
@@ -39,6 +40,7 @@ internal sealed class NativeLobbyFlow : IDisposable
     private string? previous;
     private TMPro.TMP_Text? startLabel;
     private TMPro.TMP_Text? leaveLabel;
+    private readonly Dictionary<string, string> names = new();
 
     private bool MayStart => host && joined && canStart && guestsPresent();
 
@@ -60,6 +62,11 @@ internal sealed class NativeLobbyFlow : IDisposable
             { AccountID = new AccountID(response.GetProperty("account").GetString()), Username = "Private player", Attributes = new() });
         }
         var metadata = JSON.Deserialize<DWDPendingGameMetadata>(json);
+        // Root decorates even the name in its data model. Remember the
+        // authority's original text before passing metadata to that model.
+        names.Clear();
+        foreach (var player in metadata.PlayersInGame)
+            names[player.accountID.ToString()] = player.username;
         solo = metadata.MaximumPlayerSessionCount == 1;
         joined = metadata.AlreadyInGame;
         if (joined && joining is { } attempt) attempt.Result = JoinResult.Joined;
@@ -103,6 +110,8 @@ internal sealed class NativeLobbyFlow : IDisposable
         harmony.Patch(AccessTools.Method(typeof(WaitingForPlayersPromptBehaviour), "initialize"),
             prefix: new HarmonyMethod(typeof(NativeLobbyFlow), nameof(ExtendView)),
             postfix: new HarmonyMethod(typeof(NativeLobbyFlow), nameof(FinishView)));
+        harmony.Patch(AccessTools.Method(typeof(PendingGamePlayerNameRenderer), "dirtyUpdate"),
+            postfix: new HarmonyMethod(typeof(NativeLobbyFlow), nameof(PlainName)));
         harmony.Patch(AccessTools.Method(typeof(lib.src.menus.GameLobbySessionProvider), "Init"),
             prefix: new HarmonyMethod(typeof(NativeLobbyFlow), nameof(UsePrivateSession)));
         harmony.Patch(AccessTools.Method(typeof(tuber.client.menus.commands.JoinExistingGame), "execute"),
@@ -120,6 +129,20 @@ internal sealed class NativeLobbyFlow : IDisposable
         harmony.Patch(AccessTools.Method(typeof(OnlinePlaySessionProvider), "Write"),
             prefix: new HarmonyMethod(typeof(NativeLobbyFlow), nameof(Route)));
         patched = true;
+    }
+
+    private static void PlainName(PendingGamePlayerNameRenderer __instance)
+    {
+        if (active is not { } flow || __instance.GetComponentInParent<WaitingForPlayersPromptBehaviour>() is not { } view ||
+            !Owns(view) || __instance.model is not { } player || __instance.text == null) return;
+        // Root wraps the local name in a colour tag. Apply its highlight to
+        // the label itself and keep friend-supplied markup inert.
+        var id = player.PlayerAccountID?.ToString();
+        var me = id is not null && id == boardgames.utils.AccountUtils.GetLoggedInID()?.ToString();
+        __instance.text.richText = false;
+        __instance.text.parseCtrlCharacters = false;
+        __instance.text.color = me ? new Color(1, .9f, .4f) : NativeMenuView.Cream;
+        if (id is not null && flow.names.TryGetValue(id, out var name)) __instance.text.text = name;
     }
 
     private static void ExtendScene(ConfigureGameScenePromptBehaviour __instance)
@@ -182,6 +205,7 @@ internal sealed class NativeLobbyFlow : IDisposable
         // The native Leave action just releases the faction in a private
         // lobby. Keep Back available even with a complete or AI-only roster.
         if (!__instance.backButton.gameObject.activeSelf) __instance.backButton.gameObject.SetActive(true);
+        if (__instance.leaveButton.gameObject.activeSelf != flow.joined) __instance.leaveButton.gameObject.SetActive(flow.joined);
         if (flow.leaveLabel != null && flow.leaveLabel.text != "Change faction") flow.leaveLabel.text = "Change faction";
         if (flow.startLabel != null && flow.startLabel.text != "Start Game") flow.startLabel.text = "Start Game";
     }

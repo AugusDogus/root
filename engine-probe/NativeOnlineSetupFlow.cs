@@ -26,6 +26,8 @@ internal sealed class NativeOnlineSetupFlow
     private ConfigureGamePrompt? prompt;
     private TMPro.TMP_Text? title;
     private ConfigureOnlineGamePromptBehaviour? view;
+    private CanvasGroup? loading;
+    private NativeSeatCaption[] captions = Array.Empty<NativeSeatCaption>();
 
     public NativeOnlineSetupFlow(Action<Networking.lobby.CreateLobbyGame> configured, Action cancelled)
     { this.configured = configured; this.cancelled = cancelled; }
@@ -53,11 +55,22 @@ internal sealed class NativeOnlineSetupFlow
 
     public void Update()
     {
+        foreach (var caption in captions) caption.Refresh();
+        if (loading != null && prompt?.SceneLoaded == true)
+        {
+            loading.alpha = 1;
+            loading.interactable = true;
+            loading.blocksRaycasts = true;
+            Object.Destroy(loading);
+            loading = null;
+        }
         if (view != null && title == null)
             title = view.GetComponentsInChildren<TMPro.TMP_Text>(true).FirstOrDefault(item => item.name == "HeaderText");
         if (title != null && title.text != "Six Player") title.text = "Six Player";
         if (command is not { Completed: true } completed) return;
         command = null;
+        captions = Array.Empty<NativeSeatCaption>();
+        loading = null;
         title = null;
         view = null;
         active = null;
@@ -89,7 +102,52 @@ internal sealed class NativeOnlineSetupFlow
             prefix: new HarmonyMethod(typeof(NativeOnlineSetupFlow), nameof(ExtendScene)));
         harmony.Patch(AccessTools.Method(typeof(ConfigureGameDetailsPromptBehaviour), "initialize"),
             postfix: new HarmonyMethod(typeof(NativeOnlineSetupFlow), nameof(ConfigureDetails)));
+        harmony.Patch(AccessTools.Method(typeof(PlayerConfigurationPromptBehaviour), "initialize"),
+            prefix: new HarmonyMethod(typeof(NativeOnlineSetupFlow), nameof(ConfigurePicker)),
+            postfix: new HarmonyMethod(typeof(NativeOnlineSetupFlow), nameof(FitPicker)));
+        harmony.Patch(AccessTools.Method(typeof(PlayerConfigurationPromptBehaviour), "UpdateActiveToggles"),
+            prefix: new HarmonyMethod(typeof(NativeOnlineSetupFlow), nameof(AllowComputerFaction)));
         patched = true;
+    }
+
+    private static void ConfigurePicker(PlayerConfigurationPromptBehaviour __instance)
+    {
+        if (active?.view == null) return;
+        var picker = __instance.Prompt;
+        picker._MaxHumans_k__BackingField = 6;
+        // Online setup normally reserves faction selection for the guest.
+        // A CPU seat has no guest, so let its host use the native picker.
+        AllowComputerFaction(__instance, picker.PromptData.GetOne<PlayerTypeData>().Type);
+    }
+
+    private static void AllowComputerFaction(PlayerConfigurationPromptBehaviour __instance, PlayerTypeData.PlayerType __0)
+    {
+        if (active?.view == null) return;
+        var picker = __instance.Prompt;
+        var locks = picker.PromptData.GetOne<PlayerSlotLockData>();
+        var config = picker.MatchConfigData;
+        if (locks.PlayerTypeLocked || config.RandomFactions || config.AdvancedSetup && !config.DisableFactionDraft) return;
+        locks.FactionLocked = __0 == PlayerTypeData.PlayerType.Human;
+    }
+
+    private static void FitPicker(PlayerConfigurationPromptBehaviour __instance)
+    {
+        if (active?.view == null) return;
+        // The stock three-column grid scrolls halfway through its last row.
+        // Fit four complete rows and retain the native toggle navigation.
+        var grid = __instance.GetComponentInChildren<GridLayoutGroup>();
+        if (grid == null || grid.name != "Content") return;
+        var rect = grid.GetComponent<RectTransform>();
+        const float scale = .85f;
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 3;
+        grid.childAlignment = TextAnchor.UpperCenter;
+        grid.spacing = new Vector2(34, 12);
+        // The ScrollRect has no width yet during initialize. Stretch the
+        // unscaled grid relative to its viewport so it remains centered.
+        rect.anchorMax = new Vector2(1 / scale, rect.anchorMax.y);
+        rect.sizeDelta = new Vector2(0, rect.sizeDelta.y);
+        rect.localScale = new Vector3(scale, scale, 1);
     }
 
     private static void RestoreAdditionalSeats(ConfigureOnlineGamePromptBehaviour __instance)
@@ -98,6 +156,9 @@ internal sealed class NativeOnlineSetupFlow
         // Root restores only the four slots declared by its original prompt.
         // Reuse its preference conversion for controller, faction and Clockwork.
         for (var seat = 4; seat < 6; seat++) __instance.SetupPlayerPrefForIndex(seat);
+        if (active is { } flow)
+            flow.captions = Enumerable.Range(1, 5).Select(index =>
+                new NativeSeatCaption(__instance.playerSlots[index], __instance.Prompt.PlayerSlots[index])).ToArray();
     }
 
     private static void SaveAdditionalSeats(ConfigureOnlineGamePromptBehaviour __instance)
@@ -164,7 +225,18 @@ internal sealed class NativeOnlineSetupFlow
     private static void ExtendView(ConfigureOnlineGamePromptBehaviour __instance)
     {
         if (!Owns(__instance.Prompt) || __instance.playerSlots.Length == 6) return;
-        if (active is { } flow) flow.view = __instance;
+        if (active is { } flow)
+        {
+            flow.view = __instance;
+            if (!__instance.Prompt.SceneLoaded)
+            {
+                var group = __instance.gameObject.AddComponent<CanvasGroup>();
+                group.alpha = 0;
+                group.interactable = false;
+                group.blocksRaycasts = false;
+                flow.loading = group;
+            }
+        }
         ExtendModel(__instance.Prompt);
         __instance.playerSlots = NativeSixSeatLayout.Extend(__instance.playerSlots.ToArray());
         foreach (var spacing in __instance.GetComponentsInChildren<tuber.client.menus.behaviours.PlayerSlotSpacingRenderer>(true))

@@ -98,7 +98,7 @@ internal sealed class NativeMenu
         this.overlayEnabled = overlayEnabled;
         View = new NativeMenuView(error => Error(error));
         saves = new NativeSaveMenu(this, Path.GetFullPath(Path.Combine(lab, "..")), name => Host(name));
-        setupMenu = new(result => Host(null, initialization: Canis.json.JSON.ToJSON(result, false)), Home);
+        setupMenu = new(result => Host(null, initialization: Canis.json.JSON.ToJSON(result, false)), ShowLanding);
     }
     public void SetHostedSetup(MatchSetup setup) => hostedSetup = setup;
 
@@ -118,6 +118,10 @@ internal sealed class NativeMenu
             Object.FindObjectOfType<ConfigureGameScenePromptBehaviour>() != null) return;
         landing = Object.FindObjectOfType<LandingPromptBehaviour>();
         if (landing == null) return;
+        // The prompt can exist several frames before its background has
+        // loaded. Use the same scene readiness check as Root's opening animation.
+        if (landing.Prompt?.SceneLoaded != true || landing.GetComponent<LandingPromptAnims>() is { } animations &&
+            !animations.sceneLoaded(animations.requiredScene)) return;
         var source = landing.navigationButtons.FirstOrDefault(button => button.GetComponentInChildren<TMP_Text>(true) != null);
         if (source == null) return;
         var label = source.GetComponentInChildren<TMP_Text>(true);

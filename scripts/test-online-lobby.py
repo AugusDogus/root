@@ -204,6 +204,8 @@ def main():
                      sum('_AI' in model for figure in native_state('scene-state.json') for model in figure['models']) == 5,
                      30, name='six single character models in replacement lobby')
                 wait(lambda: native_state('lobby-state.json').get('backVisible') and
+                     native_state('lobby-state.json').get('leaveVisible') and
+                     native_state('lobby-state.json').get('plainNames') and
                      native_state('lobby-state.json').get('startEnabled') and
                      native_state('lobby-state.json').get('leaveAction') == 'Change faction',
                      30, name='all-AI guest seats need no further confirmation')

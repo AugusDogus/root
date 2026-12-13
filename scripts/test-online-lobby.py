@@ -11,11 +11,54 @@ import time
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'launcher'))
 from network import exchange
+from selection_messages import latest_selection
 from test_diagnostics import Diagnostics, atomic_json
 from native_launcher_test import latest_save, online_session
 
 from native_window import NativeWindow
 from playtest import layout_errors
+
+
+def check_timeout(window, wait, capture, request, running_timer, original):
+    # A loaded board can still be playing the opening sequence from the
+    # snapshot it received before the turn expired. Check both sides.
+    cursor = 0
+
+    def host_timed_out():
+        nonlocal cursor
+        state = request(0, 'poll', after=cursor)
+        cursor = state['next']
+        return state['lobby'][0]['State'] == 'Resigned' and not state['transitioning']
+
+    wait(host_timed_out, 90, name='expired host seat hands control to AI')
+    spectator = request(0, 'join')
+    assert spectator['offer'] is None and latest_selection(spectator) is None
+
+    def guest_clock():
+        timer = running_timer()
+        return timer and timer['account'] == original['roster'][1]['account']
+
+    wait(guest_clock, 90, name='resumed board advances to the guest clock')
+    state = json.loads((window.output / 'communication-state.json').read_text())
+    assert not any(timer['account'] == original['roster'][0]['account'] and timer['timerId'] and not timer['ended']
+                   for manager in state['timerManagers'] for timer in manager['timers']), 'The expired clock is still running'
+    guest = request(1, 'join')
+    assert spectator['gameId'] == guest['gameId'] == original['gameId']
+    assert latest_selection(guest) is not None, 'The next human seat has no pending decision'
+    window.complete_zoom_tutorial()
+    window.click_menu('Match')
+
+    def spectator_controls():
+        controls = window.state()['matchControls']
+        return 'Back to game' in controls and 'Resign' not in controls
+
+    wait(spectator_controls, 30, name='show spectator controls after timeout')
+    capture('native-timeout-table.png')
+    window.click_menu('Back to game')
+    window.complete_zoom_tutorial()
+    window.pointer(420, 8)  # Away from clearing tooltips.
+    capture('native-timeout-board.png')
+    assert guest_clock(), 'Opening the table lost the active guest clock'
 
 
 def check_invitations(window, lab, wait, capture):
@@ -373,7 +416,14 @@ def main():
             assert session.status()['save'] == original_save, 'Resumed the wrong saved match'
             session.assert_launcher_exited()
             capture('native-mod-owned-resumed.png')
+            check_handoff = not dlc and '--lifecycle' not in sys.argv
+            if check_handoff:
+                assert first_timer['account'] == host['account']
+                endpoint = session.endpoint  # A new host issues fresh seat credentials.
+                assert endpoint is not None
+                check_timeout(window, wait, capture, request, running_timer, final)
             result = {'status': 'passed', 'launcherExited': True, 'modOwnedHostAndResume': True, 'map': final['setup']['Map'], 'deck': final['setup']['Deck'], 'nativeOnlineSetup': True, 'nativeWaitingRoom': True, 'sixSeats': True,
+                      'nativeTimeoutHandoff': check_handoff,
                       'privateAuthority': True, 'simulatedFriendJoined': True, 'hostOnlyStart': True,
                       'requiresPlayers': True, 'ordinaryAI': 3 if dlc else 4, 'clockwork': 1 if dlc else 0, 'bluffPreserved': True, 'nativeChatLobbyAndBoard': True, 'nativeTimerCountdown': True, 'nativeTimerImage': '--lifecycle' not in sys.argv, 'nativeRejoin': True, 'secondSeatAIControl': True,
                       'boardOpened': True, 'officialLobbyWrites': 0, 'officialLobbySockets': 0, 'invitationsSent': 0, 'contentOwnership': 'fixture', 'mouseCreateAndStart': True}

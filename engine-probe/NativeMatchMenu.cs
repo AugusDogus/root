@@ -61,7 +61,7 @@ internal sealed class NativeMatchMenu
 
     public void Show()
     {
-        menu.Dialog("match", "Your table", 1180, 20, 780, "S_icon_PlayerIcon");
+        menu.Dialog("match", client.Watching ? "Watching the table" : "Your table", 1180, 20, 780, "S_icon_PlayerIcon");
         menu.DiagnosticsButton(106, 590);
         displayedSeats = Roster();
         displayedPlayers = client.Players;
@@ -82,7 +82,7 @@ internal sealed class NativeMatchMenu
             if (owner.Length > 0)
             {
                 FitName(view.Text(owner, 496, y + 10, 238, 30, 21, TextAlignmentOptions.Left, Face.Bold), owner);
-                view.Text(seat.State, 496, y + 35, 238, 25, 18, TextAlignmentOptions.Left);
+                view.Text(seat.State == "Resigned" ? "AI took over" : seat.State, 496, y + 35, 238, 25, 18, TextAlignmentOptions.Left);
             }
             else view.Text(seat.State, 496, y, 238, 67, 22, TextAlignmentOptions.Left);
             view.Text(player.Progress, 741, y, 126, 67, 23, face: Face.Bold);
@@ -95,8 +95,7 @@ internal sealed class NativeMatchMenu
                     () => talk.Open(number), Style.Quiet, id: $"Talk {number}");
             else view.Text("Faction sheet", 909, y, 191, 67, 22, TextAlignmentOptions.Right, Face.Bold);
         }
-        var self = client.Lobby.FirstOrDefault(seat => seat.Seat == client.Seat);
-        if (!client.GameOver && self?.State != "Resigned")
+        if (!client.GameOver && !client.Watching)
         {
             menu.View.Button("Resign", 494, 590, 286, 55, ConfirmResign);
         }
@@ -124,6 +123,7 @@ internal sealed class NativeMatchMenu
 
     private void ConfirmResign()
     {
+        if (client.Watching) { Show(); return; }
         if (client.ConnectionInterrupted)
         {
             menu.Error("The host is disconnected. A resignation cannot be confirmed until the host resumes the match.", returnHome: returnHome);

@@ -21,6 +21,15 @@ internal sealed class NativeTurnTimers
     public void Tick() => scheduler?.Tick();
     public void Stop() { scheduler?.Dispose(); scheduler = null; }
 
+    public void HideExpiredClock(TuberMatch match, AccountID account)
+    {
+        // The native timeout has already dropped this recipient by the time
+        // it sends HideTimer to the other players. End only their own clock.
+        var key = account.ToString();
+        if (recipients.TryGetValue(key, out var clocks) && clocks.TryGetValue(key, out var display))
+            match.DispatchMessage(account, new HideTimer { AccountID = account, TimerID = new TimerID(display.Timer) }, false);
+    }
+
     public static void Configure(TuberMatch match)
     {
         var value = match.TuberMatchInitData.ValueForOption("Timers", "0");

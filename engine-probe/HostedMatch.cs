@@ -91,6 +91,7 @@ internal sealed class HostedMatch
     public void Resign(int seat)
     {
         if (Match.GameOverD || Match.HasResigned(SeatInitialization[seat].accountID)) return;
+        NativeSpectators.Watch(this, SeatInitialization[seat].accountID);
         resignation = Match.HandleResignGameAsync(SeatInitialization[seat].accountID, TuberMatch.ResignationType.Resign);
     }
     public bool CompleteResignation()
@@ -168,7 +169,12 @@ internal sealed class HostedMatch
         NativeTurnTimers.Configure(Match);
         // Root has already converted the timed-out player to AI. Keep their
         // private connection available for watching or returning to the menu.
-        Match.SetRemoveIdlePlayer(new Func<AccountID, Il2CppSystem.Threading.Tasks.Task>(_ => Il2CppSystem.Threading.Tasks.Task.CompletedTask));
+        Match.SetRemoveIdlePlayer(new Func<AccountID, Il2CppSystem.Threading.Tasks.Task>(account =>
+        {
+            NativeSpectators.Watch(this, account);
+            Timers.HideExpiredClock(Match, account);
+            return Il2CppSystem.Threading.Tasks.Task.CompletedTask;
+        }));
         Match.messageActionFactory = new ObfuscatedMessageActionFactory().Cast<IMessageActionFactory>();
         NativePrivateVisibility.Install();
         Match.Start();
@@ -179,6 +185,8 @@ internal sealed class HostedMatch
         SeatInitialization = configuredPlayers.All(player => player.metadata.ContainsKey(NativeHostConfiguration.SeatKey))
             ? configuredPlayers.OrderBy(player => int.Parse(player.metadata[NativeHostConfiguration.SeatKey], System.Globalization.CultureInfo.InvariantCulture)).ToArray()
             : chosenFactions.Select(faction => configuredPlayers.Single(player => player.Faction == faction)).ToArray();
+        foreach (var player in SeatInitialization)
+            if (!player.isHuman && NativeMatchSetup.IsHumanSeat(player)) NativeSpectators.Watch(this, player.accountID);
         Messages = SeatInitialization.Select(player => Messages[seats[player.accountID.ToString()]]).ToArray();
         completionMessages = SeatInitialization.Select(player => completionMessages[seats[player.accountID.ToString()]]).ToArray();
         seats.Clear();

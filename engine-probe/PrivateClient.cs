@@ -49,6 +49,7 @@ internal sealed class PrivateClient
     public TablePlayer[] Players { get; private set; } = Array.Empty<TablePlayer>();
     public SeatStatus[] Lobby { get; private set; } = Array.Empty<SeatStatus>();
     public int Seat { get; private set; }
+    public bool Watching => Seat > 0 && Seat <= Lobby.Length && Lobby[Seat - 1].State == "Resigned";
     public string DisplayName { get; set; } = "";
     public Dictionary<string, string>? JoinMetadata { get; set; }
     public JsonElement? PendingLobby { get; private set; }
@@ -75,6 +76,7 @@ internal sealed class PrivateClient
     public void Ready(bool ready) => outgoing.Enqueue(new { op = "ready", token, ready });
     public void Resign()
     {
+        if (Watching) return;
         if (ConnectionInterrupted)
         {
             Notice = "The host is disconnected, so your resignation could not be sent. Return to the menu or wait for the host to resume the match.";
@@ -387,7 +389,7 @@ internal sealed class PrivateClient
 
     internal static bool SendChoice(Il2CppSystem.Object __0)
     {
-        if (Active is not { ConnectionInterrupted: false } client) return false;
+        if (Active is not { ConnectionInterrupted: false, Watching: false } client) return false;
         // Root requests chat history automatically when opening the board.
         // Chat is outside this protocol; this read is not a failed player move.
         if (__0.TryCast<Canis.game.messages.chat.GetGameChat>() is not null) return false;

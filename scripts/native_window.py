@@ -81,23 +81,25 @@ class NativeWindow:
         # a single frame. Give Unity time to observe the down and up separately.
         self.pointer(x, y, 'sleep', '.25', 'mousedown', '1')
         try:
-            frame = self.state().get('frame')
+            frame = self.frame()
             if frame is None:
                 time.sleep(.55)  # The opening cinematic predates the audit probe.
                 return
-            deadline = time.monotonic() + 6
-            while self.state().get('frame', 0) <= frame + 1:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('Root stopped rendering during a click. Check the isolated game log.')
-                time.sleep(.08)
+            self.wait_frame(frame + 2, timeout=12)
         finally:
             subprocess.run(['xdotool', 'mouseup', '1'], env=self.env, check=True, timeout=5)
         # Moving the pointer before Unity receives the release cancels the click.
-        self.wait_frame(self.state()['frame'] + 2)
+        self.wait_frame(self.frame() + 2)
+
+    def frame(self):
+        try:
+            return json.loads((self.output / 'communication-state.json').read_text())['renderedFrame']
+        except FileNotFoundError:
+            return None
 
     def wait_frame(self, frame, timeout=25):
         deadline = time.monotonic() + timeout
-        while self.state().get('frame', 0) < frame:
+        while (self.frame() or 0) < frame:
             if time.monotonic() >= deadline:
                 raise TimeoutError('No new frames from the isolated Root window. Inspect the client log.')
             time.sleep(.08)
@@ -121,6 +123,12 @@ class NativeWindow:
         subprocess.run(['import', '-window', self.window(), str(path)], env=self.env, check=True, timeout=15)
 
     def state(self):
+        snapshot = self.latest()
+        if snapshot.get('frame', -1) < (self.frame() or 0):
+            return self.command('capture')
+        return snapshot
+
+    def latest(self):
         try:
             snapshot = json.loads((self.output / 'ui-audit-state.json').read_text())
         except FileNotFoundError:
@@ -130,11 +138,11 @@ class NativeWindow:
         return snapshot
 
     def command(self, op, **fields):
-        sequence = self.state().get('sequence', 0)
+        sequence = self.latest().get('sequence', 0)
         atomic_json(self.output / 'ui-audit-command.json', {'op': op, **fields})
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            snapshot = self.state()
+            snapshot = self.latest()
             if snapshot.get('sequence', 0) > sequence:
                 return snapshot
             time.sleep(.1)

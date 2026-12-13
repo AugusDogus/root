@@ -20,36 +20,31 @@ internal static class NativeUiAuditProbe
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static SelectAPlayerPrompt? selection;
     private static Lib.src.match.prompt.prompts.RiverfolkSetPricesPrompt? priceSelection;
-    private static bool enabled;
-    private static float next;
     private static int sequence;
     private static string? error;
 
     public static void Update(string output)
     {
         var command = Path.Combine(output, "ui-audit-command.json");
-        if (!enabled && !File.Exists(command)) return;
-        enabled = true;
-        if (Time.unscaledTime < next) return;
-        next = Time.unscaledTime + .25f;
-        if (File.Exists(command))
+        // Full scene inventories and button raycasts belong to requests. Idle
+        // frames, pointer holds and animation waits only need a frame number.
+        if (!File.Exists(command)) return;
+        try
         {
-            try
-            {
-                using var document = JsonDocument.Parse(File.ReadAllText(command));
-                File.Delete(command);
-                Execute(document.RootElement, output);
-                error = null;
-            }
-            catch (Exception exception) { error = exception.ToString(); }
-            sequence++;
+            using var document = JsonDocument.Parse(File.ReadAllText(command));
+            File.Delete(command);
+            Execute(document.RootElement, output);
+            error = null;
         }
+        catch (Exception exception) { File.Delete(command); error = exception.ToString(); }
+        sequence++;
         var info = Object.FindObjectOfType<PlayerInformationPromptBehaviour>();
         var selector = Object.FindObjectOfType<SelectAPlayerPromptBehaviour>();
         var prices = Object.FindObjectOfType<Lib.src.match.prompt.behaviours.RiverfolkSetPricesPromptBehaviour>();
         var items = Object.FindObjectOfType<tuber.client.match.prompt.behaviours.VagabondItemSelectPromptBehaviour>();
         var menu = GameObject.Find("Root Six Player Menu");
         var buttons = menu?.GetComponentsInChildren<Button>().ToArray() ?? Array.Empty<Button>();
+        var store = Object.FindObjectOfType<dwd.iap.store.IAPStoreBehaviour>();
         var snapshot = new
         {
             sequence, error, frame = Time.renderedFrameCount, width = Screen.width, height = Screen.height,
@@ -107,7 +102,7 @@ internal static class NativeUiAuditProbe
                 product = product.ToString(),
                 requiresPurchase = lib.data.TuberProductUtils.ProductRequiresPurchase(product),
                 gameplay = tuber_canis.data.TuberIAPUtilities.UserOwnsProduct(product),
-                menu = Object.FindObjectOfType<dwd.iap.store.IAPStoreBehaviour>()?.UserOwnsProduct(lib.data.TuberProductUtils.ArchIDForProduct(product)) ?? false
+                menu = store?.UserOwnsProduct(lib.data.TuberProductUtils.ArchIDForProduct(product)) ?? false
             }).ToArray(),
             panels = Object.FindObjectsOfType<PlayerUILoader>().Select(loader => new
             {
@@ -205,6 +200,8 @@ internal static class NativeUiAuditProbe
     {
         switch (command.GetProperty("op").GetString())
         {
+            case "profile-start": NativeFrameProfile.Start(); break;
+            case "profile-stop": NativeFrameProfile.Finish(output); break;
             case "hud":
                 CaptureHud(output);
                 break;

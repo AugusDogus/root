@@ -21,8 +21,10 @@ class NativeLauncherSession:
     host = None
     client = None
 
-    def __init__(self, lab):
+    def __init__(self, lab, communications=False):
         self.lab = lab
+        self.communications = communications
+        self.started = None
         self.launcher = None
         self.log = None
         self.command = ([str(PROJECT / '.lab/native-launcher-build/lab-client')]
@@ -36,8 +38,15 @@ class NativeLauncherSession:
         for name in ('native-menu-ready', 'native-menu-screen', 'native-menu-interactive', 'native-board-settings.json',
                      'session-status.json', 'session-command.txt'):
             (self.lab / 'client' / name).unlink(missing_ok=True)
-        for name in ('ui-audit-command.json', 'ui-audit-state.json', 'communication-state.json'):
-            (self.lab / 'client/results/online-setup-probe' / name).unlink(missing_ok=True)
+        output = self.lab / 'client/results/online-setup-probe'
+        for name in ('ui-audit-command.json', 'ui-audit-state.json', 'communication-state.json',
+                     'communication-command.json', 'observe-communications', 'error.txt',
+                     'blocked-lobby-write.txt', 'blocked-online-flow.txt'):
+            (output / name).unlink(missing_ok=True)
+        if self.communications:
+            output.mkdir(parents=True, exist_ok=True)
+            (output / 'observe-communications').touch()
+        self.started = time.time()
         self.log = (self.lab / 'native-launcher-test.log').open('w')
         self.launcher = subprocess.Popen([*self.command, '--headless',
                                          '--data', str(self.lab), '--test-menu', 'steam-online-test'],
@@ -77,12 +86,25 @@ class NativeLauncherSession:
     def status(self):
         if self.launcher and self.launcher.poll() not in (None, 0):
             raise RuntimeError('Native launcher failed. Inspect native-launcher-test.log.')
+        self.check_callbacks()
         state = {'error': '', 'phase': 'starting'}
         path = self.lab / 'client/session-status.json'
         if path.exists():
             state = json.loads(path.read_text())
         state['saves'] = sorted(file.name for file in (self.lab / 'saves').glob('*.json'))
         return state
+
+    def check_callbacks(self):
+        output = self.lab / 'client/results/online-setup-probe'
+        for name in ('error.txt', 'blocked-lobby-write.txt', 'blocked-online-flow.txt'):
+            path = output / name
+            if self.started is not None and path.exists():
+                raise RuntimeError(path.read_text())
+        log = self.lab / 'client/game/BepInEx/LogOutput.log'
+        if self.started is not None and log.exists() and log.stat().st_mtime >= self.started:
+            if any('[Error  :Il2CppInterop]' in line and 'trampoline' in line
+                   for line in log.read_text(errors='replace').splitlines()):
+                raise RuntimeError('A native UI callback failed. Inspect the isolated client BepInEx log.')
 
     def assert_launcher_exited(self):
         assert self.launcher is not None and self.launcher.wait(timeout=10) == 0
@@ -142,9 +164,10 @@ def fixture_save(lab, source, untimed=False):
 
 
 @contextmanager
-def online_session(lab):
-    session = NativeLauncherSession(lab)
+def online_session(lab, *, communications=False):
+    session = NativeLauncherSession(lab, communications)
     try:
         yield session
+        session.check_callbacks()
     finally:
         session.stop()

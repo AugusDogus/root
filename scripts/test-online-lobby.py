@@ -73,7 +73,7 @@ def main():
     for name in ('error.txt', 'view.txt', 'command.txt', 'blocked-lobby-write.txt', 'lobby-view.txt', 'lobby-command.txt', 'settings-view.txt', 'second-controller.txt', 'lobby-state.json', 'visual.json', 'coop-ready', 'fixture-ownership-active', 'communication-state.json', 'communication-command.json'):
         (output / name).unlink(missing_ok=True)
     (output / "owned-content.fixture").write_text("Base, Clockwork, Riverfolk, Underworld, Exiles & Partisans")
-    with online_session(lab) as session:
+    with online_session(lab, communications=True) as session:
         try:
             session.start()
             def healthy():

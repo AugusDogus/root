@@ -31,8 +31,14 @@ internal static class NativeCommunicationProbe
     private static CommandState? lastCommand;
     private static long commandSequence;
 
-    public static void Update(string output)
+    public static void Update(string output, bool observe)
     {
+        if (!observe)
+        {
+            AtomicWrite(Path.Combine(output, "communication-state.json"),
+                JsonSerializer.Serialize(new { renderedFrame = Time.renderedFrameCount }));
+            return;
+        }
         if (Time.unscaledTime < nextCapture) return;
         nextCapture = Time.unscaledTime + 0.25f;
         var views = Object.FindObjectsOfType<ChatView>(true).ToArray();

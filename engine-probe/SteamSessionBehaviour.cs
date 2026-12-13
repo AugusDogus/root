@@ -7,6 +7,7 @@ namespace RootEngineProbe;
 // Root owns its multiplayer session and the lifetime of its separate rules process.
 public sealed class SteamSessionBehaviour : MonoBehaviour
 {
+    private readonly bool playerLaunch = Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1";
     private readonly Stopwatch clock = new();
     private readonly string lab = Path.GetFullPath(Path.Combine(BepInEx.Paths.GameRootPath, ".."));
     private SteamNative? api;
@@ -48,15 +49,17 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
                 Status("starting");
             }, () => api?.OverlayEnabled);
         }
-        Application.targetFrameRate = Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1" ? 60 : 20;
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1") QualitySettings.SetQualityLevel(0, true);
+        Application.targetFrameRate = playerLaunch ? 60 : 20;
+        if (!playerLaunch) QualitySettings.SetQualityLevel(0, true);
     }
     public void Update()
     {
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1") AudioListener.volume = 0;
+        NativeFrameProfile.Active?.Frame();
+        using var profile = NativeFrameProfile.Active?.Measure("session");
+        if (!playerLaunch) AudioListener.volume = 0;
         try
         {
-            if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1")
+            if (!playerLaunch)
             {
                 var command = Path.Combine(lab, "session-command.txt");
                 if (File.Exists(command) && File.ReadAllText(command) == "quit") { File.Delete(command); Application.Quit(); return; }
@@ -86,11 +89,13 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
                 menu?.Reset();
                 Status("menu");
             }
-            menu?.Update((float)clock.Elapsed.TotalSeconds);
+            using (NativeFrameProfile.Active?.Measure("menu"))
+                menu?.Update((float)clock.Elapsed.TotalSeconds);
             if (error is not null) return;
             if (api is null)
             {
-                if (clock.Elapsed.TotalSeconds < 25) return;
+                // Steam and Root signal readiness independently on cold starts.
+                // A warm launch can accept an invitation as soon as both are ready.
                 if (!Steamworks.SteamClient.IsValid || !Steamworks.SteamClient.IsLoggedOn ||
                     tuber.client.utils.TuberPrefs.SeenFirstTimeStrategicViewTutorialPrompt is null)
                 {
@@ -124,14 +129,16 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
                 reconnecting = true;
             }
             else if (reconnecting) { reconnecting = false; menu?.ReturnToBoard(); }
-            client?.Update((float)clock.Elapsed.TotalSeconds);
+            using (NativeFrameProfile.Active?.Measure("client"))
+                client?.Update((float)clock.Elapsed.TotalSeconds);
             if (client is not null && host is not null)
             {
                 hostedSetup = client.Setup;
                 menu?.SetHostedSetup(hostedSetup);
             }
-            if (client?.ReceivedMessages > 0 && UnityEngine.Object.FindObjectOfType<tuber.client.match.behaviours.TuberEntitiesProvider>()?.TuberEntities?.allPlayers.Count == 6)
-                menu?.Playing(host is not null);
+            if (menu is { IsPlaying: false } && client?.ReceivedMessages > 0 &&
+                UnityEngine.Object.FindObjectOfType<tuber.client.match.behaviours.TuberEntitiesProvider>()?.TuberEntities?.allPlayers.Count == 6)
+                menu.Playing(host is not null);
         }
         catch (Exception failure)
         {
@@ -179,7 +186,7 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
             identity => invitations?.NameFor(identity) ?? "Steam friend");
         client = new(port, tokens[0]) { DisplayName = MatchLobby.CleanName(invitations?.NameFor(host.Identity) ?? "Host") };
         AttachControls();
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1")
+        if (!playerLaunch)
         {
             var texts = new[] { "" }.Concat(Enumerable.Range(2, 5).Select(seat => hostedSetup.IsHumanSeat(seat - 1) ? host.Invitation(seat).Encode() : "")).ToArray();
             File.WriteAllText(Path.Combine(lab, "steam-status.json"), JsonSerializer.Serialize(new { invitations = texts }));
@@ -252,7 +259,7 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
     }
     private void Status(string phase)
     {
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1") return;
+        if (playerLaunch) return;
         var path = Path.Combine(lab, "session-status.json");
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(new { phase, error = error ?? "", save = session?.Save, processId = Environment.ProcessId }));

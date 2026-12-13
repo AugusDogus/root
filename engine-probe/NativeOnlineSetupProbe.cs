@@ -13,12 +13,18 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
 {
     private NativeOnlineSetupFlow? flow;
     private bool failed;
-    private bool captured;
-    private static string Output => Path.GetFullPath(Path.Combine(BepInEx.Paths.GameRootPath, "..", "results", "online-setup-probe"));
+    private ConfigureOnlineGamePromptBehaviour? captured;
+    private ConfigureGameDetailsPromptBehaviour? settings;
+    private WaitingForPlayersPromptBehaviour? lobby;
+    private bool observeCommunications;
+    private readonly Dictionary<string, string> snapshots = new();
+    private static readonly string Output = Path.GetFullPath(Path.Combine(BepInEx.Paths.GameRootPath, "..", "results", "online-setup-probe"));
     public NativeOnlineSetupProbe(IntPtr pointer) : base(pointer) { }
     public void Start()
     {
         Directory.CreateDirectory(Output);
+        observeCommunications = File.Exists(Path.Combine(Output, "observe-communications"));
+        File.Delete(Path.Combine(Output, "coop-ready"));
         QualitySettings.SetQualityLevel(0, true);
         Application.targetFrameRate = 15;
         var harmony = new Harmony("local.root.online-setup-probe");
@@ -64,15 +70,26 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
         __result = new Il2CppSystem.Collections.ArrayList().GetEnumerator();
         return false;
     }
+    private void WriteChanged(string name, string data)
+    {
+        var path = Path.Combine(Output, name);
+        if (snapshots.TryGetValue(name, out var previous) && data == previous && File.Exists(path)) return;
+        File.WriteAllText(path + ".tmp", data);
+        File.Move(path + ".tmp", path, true);
+        snapshots[name] = data;
+    }
+
     public void Update()
     {
         AudioListener.volume = 0;
         if (failed) return;
+        using var profile = NativeFrameProfile.Active?.Measure("lab");
         try
         {
-            NativeCommunicationProbe.Update(Output);
-            NativeUiAuditProbe.Update(Output);
-            File.WriteAllText(Path.Combine(Output, "scene-state.json"), System.Text.Json.JsonSerializer.Serialize(
+            using (NativeFrameProfile.Active?.Measure("communications probe")) NativeCommunicationProbe.Update(Output, observeCommunications);
+            using (NativeFrameProfile.Active?.Measure("UI probe")) NativeUiAuditProbe.Update(Output);
+            if (PrivateClient.Active?.ReceivedMessages > 0) return;
+            WriteChanged("scene-state.json", System.Text.Json.JsonSerializer.Serialize(
                 Object.FindObjectsOfType<ConfigureGamePlayerSlot>().Select(figure => new
                 {
                     figure.name,
@@ -93,7 +110,7 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
             flow?.Update();
             if (Object.FindObjectOfType<ConfigureOnlineGamePromptBehaviour>() is { } view)
             {
-                if (!captured)
+                if (captured != view)
                 {
                     File.WriteAllText(Path.Combine(Output, "view.txt"), $"Prefab slots: {view.playerSlots.Length}\n" + string.Join("\n", view.GetComponentsInChildren<Transform>(true).Select(item => item.name)));
                     File.WriteAllText(Path.Combine(Output, "options.json"), System.Text.Json.JsonSerializer.Serialize(view.gameOptions.Select(option =>
@@ -101,10 +118,10 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
                     File.WriteAllText(Path.Combine(Output, "pref-prefix.txt"), view.PlayerPrefPrefix);
                     File.WriteAllText(Path.Combine(Output, "model.txt"), string.Join("\n", Enumerable.Range(0, view.Prompt.PlayerSlots.Count).Select(index => view.Prompt.PlayerSlots[index]).Select(slot =>
                         string.Join("; ", slot.components.ToArray().Select(item => item.GetIl2CppType().FullName + ": " + item.ToString())))));
-                    captured = true;
+                    captured = view;
                 }
                 var figures = Object.FindObjectsOfType<ConfigureGamePlayerSlot>();
-                File.WriteAllText(Path.Combine(Output, "visual.json"), System.Text.Json.JsonSerializer.Serialize(new
+                WriteChanged("visual.json", System.Text.Json.JsonSerializer.Serialize(new
                 {
                     slots = view.playerSlots.Length,
                     controllers = Enumerable.Range(0, view.Prompt.PlayerSlots.Count)
@@ -150,18 +167,26 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
                     File.Delete(commandFile);
                 }
             }
-            if (Object.FindObjectOfType<ConfigureGameDetailsPromptBehaviour>() is { } settingsView)
-                File.WriteAllText(Path.Combine(Output, "settings-view.txt"), string.Join("\n", settingsView.GetComponentsInChildren<Transform>(true).Select(item =>
+            if (Object.FindObjectOfType<ConfigureGameDetailsPromptBehaviour>() is { } settingsView &&
+                settingsView != settings)
+            {
+                settings = settingsView;
+                WriteChanged("settings-view.txt", string.Join("\n", settingsView.GetComponentsInChildren<Transform>(true).Select(item =>
                     item.parent.name + "/" + item.name + ": " + string.Join(",", item.GetComponents<Component>().Select(c => c.GetIl2CppType().Name)))));
+            }
             var cooperativePrompt = Path.Combine(Output, "coop-ready");
             if (Object.FindObjectOfType<tuber.client.match.prompt.behaviours.CoopOptionPromptBehaviour>() != null)
-                File.WriteAllText(cooperativePrompt, "ready");
-            else File.Delete(cooperativePrompt);
+                WriteChanged("coop-ready", "ready");
+            else if (File.Exists(cooperativePrompt)) File.Delete(cooperativePrompt);
             if (Object.FindObjectOfType<WaitingForPlayersPromptBehaviour>() is { } waiting)
             {
-                File.WriteAllText(Path.Combine(Output, "lobby-view.txt"), $"Slots: {waiting.playerSlots.Length}\n" +
-                    string.Join("\n", waiting.GetComponentsInChildren<Transform>(true).Select(item => item.name)));
-                File.WriteAllText(Path.Combine(Output, "lobby-state.json"), System.Text.Json.JsonSerializer.Serialize(new
+                if (lobby != waiting)
+                {
+                    lobby = waiting;
+                    WriteChanged("lobby-view.txt", $"Slots: {waiting.playerSlots.Length}\n" +
+                        string.Join("\n", waiting.GetComponentsInChildren<Transform>(true).Select(item => item.name)));
+                }
+                WriteChanged("lobby-state.json", System.Text.Json.JsonSerializer.Serialize(new
                 {
                     joinVisible = waiting.joinButton.gameObject.activeInHierarchy,
                     startVisible = waiting.startEarlyButton.gameObject.activeInHierarchy,

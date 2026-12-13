@@ -13,6 +13,8 @@ namespace RootEngineProbe;
 internal sealed class NativeMenu
 {
     private readonly string lab;
+    private readonly bool playerLaunch = Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1";
+    private readonly NativeModalScopes modals = new();
     private readonly Action<string?, MatchSetup, string?> startHost;
     private readonly NativeOnlineSetupFlow setupMenu;
     private LandingPromptBehaviour? landing;
@@ -136,7 +138,7 @@ internal sealed class NativeMenu
 
     private void ReportReadiness(float now)
     {
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1" || now < nextReadiness) return;
+        if (playerLaunch || now < nextReadiness) return;
         nextReadiness = now + 0.25f;
         var interactive = "";
         var events = UnityEngine.EventSystems.EventSystem.current;
@@ -231,7 +233,7 @@ internal sealed class NativeMenu
         playing = true;
         hosting = isHost;
         Toolbar();
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1")
+        if (!playerLaunch)
             File.WriteAllText(Path.Combine(lab, "native-board-settings.json"), System.Text.Json.JsonSerializer.Serialize(new
             {
                 map = (int)tuber.client.match.commands.LoadBoard.CurrentlyLoadedBoardMapLayout(),
@@ -255,6 +257,7 @@ internal sealed class NativeMenu
 
     private void UpdateToolbarVisibility()
     {
+        using var profile = NativeFrameProfile.Active?.Measure("toolbar");
         if (Screen is not ("playing" or "setup" or "lobby") || View.Page is not { } page) return;
         if (Screen == "setup" && setupMenu.Current is null)
         {
@@ -263,15 +266,8 @@ internal sealed class NativeMenu
         }
         // Root's prompt scopes include selection, combat, information, settings,
         // and loading curtains. Keep private controls out of all those overlays.
-        var minimum = Screen == "playing" ? TuberModalScope.PlaymatShop : TuberModalScope.MenusModals;
-        var covered = Object.FindObjectsOfType<TuberPrompter>().Any(prompter =>
-        {
-            if (!prompter.IsPrompting) return false;
-            var scopes = prompter.GetScopes();
-            for (var index = 0; index < scopes.Count; index++)
-                if (scopes[index] >= minimum) return true;
-            return false;
-        });
+        var minimum = Screen == "playing" ? TuberModalScope.PlaymatTutorials : TuberModalScope.MenusModals;
+        var covered = modals.Covered(minimum);
         if (page.activeSelf == covered) page.SetActive(!covered);
     }
 
@@ -303,7 +299,7 @@ internal sealed class NativeMenu
             var report = SupportDiagnostics.Create(Application.platform.ToString(),
                 Application.version, Application.unityVersion, UnityEngine.Screen.width, UnityEngine.Screen.height, playing, hosting, Screen, overlayEnabled());
             GUIUtility.systemCopyBuffer = report;
-            if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1")
+            if (!playerLaunch)
                 File.WriteAllText(Path.Combine(lab, "diagnostics-copy-verified"), (GUIUtility.systemCopyBuffer == report).ToString());
             if (confirmation != null) confirmation.text = "Copied. Paste this when reporting the problem.";
         });
@@ -313,8 +309,9 @@ internal sealed class NativeMenu
     internal void Begin(bool dim, string screen)
     {
         if (screen == "home") RestoreLanding();
+        modals.Invalidate();
         Screen = screen;
-        if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1")
+        if (!playerLaunch)
             File.WriteAllText(Path.Combine(lab, "native-menu-screen"), screen);
         View.Begin(dim);
     }

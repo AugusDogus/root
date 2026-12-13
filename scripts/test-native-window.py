@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from native_window import NativeWindow, display_environment, menu_target
+from native_launcher_test import NativeLauncherSession
 from playtest import layout_errors, setup_errors
 
 
@@ -72,10 +73,39 @@ class WindowTests(unittest.TestCase):
         with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \
                 patch.object(NativeWindow, 'pointer'), patch('subprocess.run') as run:
             window = NativeWindow(self.lab)
-            with patch.object(window, 'state', side_effect=[{'frame': 12}, RuntimeError('render failed')]):
+            with patch.object(window, 'frame', side_effect=[12, RuntimeError('render failed')]):
                 with self.assertRaisesRegex(RuntimeError, 'render failed'):
                     window.click(20, 30)
             self.assertEqual(run.call_args.args[0], ['xdotool', 'mouseup', '1'])
+
+    def test_request_scene_only_when_a_new_frame_is_available(self):
+        with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}):
+            window = NativeWindow(self.lab)
+            window.output.mkdir(parents=True)
+            (window.output / 'ui-audit-state.json').write_text('{"frame":12,"sequence":2}')
+            clock = window.output / 'communication-state.json'
+            clock.write_text('{"renderedFrame":12}')
+            with patch.object(window, 'command', return_value={'frame': 13}) as command:
+                self.assertEqual(window.state()['frame'], 12)
+                command.assert_not_called()
+                clock.write_text('{"renderedFrame":13}')
+                window.wait_frame(13)
+                command.assert_not_called()
+                self.assertEqual(window.state()['frame'], 13)
+                command.assert_called_once_with('capture')
+
+    def test_native_callback_errors_fail_even_if_the_menu_opens(self):
+        session = NativeLauncherSession(self.lab)
+        log = self.lab / 'client/game/BepInEx/LogOutput.log'
+        log.parent.mkdir(parents=True)
+        for error in ('Exception in IL2CPP-to-Managed trampoline', 'During invoking native->managed trampoline'):
+            with self.subTest(error=error):
+                log.write_text('[Error  :Il2CppInterop] ' + error)
+                session.started = log.stat().st_mtime + 5
+                session.check_callbacks()
+                session.started = log.stat().st_mtime - 5
+                with self.assertRaisesRegex(RuntimeError, 'native UI callback'):
+                    session.check_callbacks()
 
     def test_reject_offscreen_and_occluded_buttons(self):
         bounds = dict(x=123, y=456, inside=True, enabled=True, reachable=True)

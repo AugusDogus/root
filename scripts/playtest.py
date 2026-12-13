@@ -98,6 +98,17 @@ class Playtest:
 
         self.log.wait(f'interactive {screen}', ready, timeout=timeout)
 
+    def enter_board(self):
+        screen = self.client / 'native-menu-screen'
+
+        def ready():
+            if self.session.status()['error']:
+                raise RuntimeError('The board failed to load. Check the isolated client log.')
+            return screen.exists() and screen.read_text() == 'playing'
+
+        self.log.wait('load board', ready, timeout=240)
+        self.window.complete_zoom_tutorial()
+
     def measure(self, name):
         state = self.window.command('capture')
         width, height = state['width'], state['height']
@@ -132,6 +143,39 @@ class Playtest:
             return
         before = self.window.command('resize', width=width, height=height)
         self.log.wait(f'resize {width}x{height}', lambda: self.settled(before['frame'], width, height), timeout=45)
+
+    def profile(self, checkpoint):
+        samples = {}
+
+        def record(screen):
+            self.wait(screen, 240)
+            self.window.pointer(640, 8)
+            self.window.wait_frame(self.window.state()['frame'] + 5, timeout=90)
+            before = self.window.command('profile-start')
+            self.window.wait_frame(before['frame'] + 24, timeout=150)
+            self.window.command('profile-stop')
+            metrics = json.loads((self.window.output / 'frame-profile.json').read_text())
+            sections = metrics['sections']
+            assert sections['frame interval']['calls'] >= 24
+            samples[screen] = metrics
+            atomic_json(self.directory / 'profile.json', samples)
+            print(f"{screen} median frame {sections['frame interval']['medianMs']:.2f} ms, "
+                  f"mod {sections['session']['medianMs']:.2f} ms, lab {sections['lab']['medianMs']:.2f} ms", flush=True)
+
+        self.resize(1280, 800)
+        record('home')
+        self.window.click_menu('Host a game')
+        record('setup')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsBack')
+        self.wait('home')
+        with fixture_save(self.session.lab, checkpoint, untimed=True):
+            self.window.click_menu('Resume a game')
+            self.wait('saves')
+            self.window.click_menu('Save 1')
+            self.enter_board()
+            record('playing')
+            self.window.click_menu('Match')
+            record('match')
 
     def menus(self):
         for width, height in SIZES:
@@ -310,14 +354,14 @@ class Playtest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk'])
+    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk', 'profile'])
     parser.add_argument('--fixture', type=Path, help='Resume a disposable copy for a board journey')
     args = parser.parse_args()
-    if (args.journey == 'talk') != (args.fixture is not None):
-        parser.error('The talk journey requires --fixture. Other journeys start from home.')
+    if (args.journey in ('talk', 'profile')) != (args.fixture is not None):
+        parser.error('The talk and profile journeys require --fixture. Other journeys start from home.')
     require_test_budget()
     os.umask(0o077)
-    with online_session(PROJECT / '.lab/native-session-probe') as session:
+    with online_session(PROJECT / '.lab/native-session-probe', communications=args.journey == 'talk') as session:
         playtest = Playtest(session)
         if args.journey == 'menus':
             playtest.menus()
@@ -331,6 +375,9 @@ def main():
             from board_playtest import talk
             with fixture_save(session.lab, args.fixture, untimed=True):
                 talk(playtest)
+        elif args.journey == 'profile':
+            playtest.profile(args.fixture)
+            return
         playtest.report()
 
 

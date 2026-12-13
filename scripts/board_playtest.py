@@ -12,8 +12,7 @@ def talk(test):
     window.click_menu('Resume a game')
     test.wait('saves')
     window.click_menu('Save 1')
-    test.wait('playing', 240)
-    window.complete_zoom_tutorial()
+    test.enter_board()
     endpoint = test.session.endpoint
     assert endpoint and window.state()['simulatedInvitations'], 'An isolated table is required'
 

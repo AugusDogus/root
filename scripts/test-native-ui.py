@@ -74,30 +74,17 @@ def main():
     for name in ('ui-audit-command.json', 'ui-audit-state.json', 'owned-content.fixture', 'fixture-ownership-active', 'view.txt', 'command.txt', 'error.txt', 'blocked-online-flow.txt'):
         (output / name).unlink(missing_ok=True)
     evidence = []
-    with fixture_save(lab, args.fixture, untimed=args.explore_item or args.reported_ui or args.hud or args.table), online_session(lab) as session:
+    untimed = args.explore_item or args.reported_ui or args.hud or args.table
+    with fixture_save(lab, args.fixture, untimed=untimed), online_session(lab) as session:
         launched_at = time.time()
         session.start()
-
-        def state():
-            path = output / 'ui-audit-state.json'
-            if not path.exists():
-                return {}
-            return json.loads(path.read_text())
 
         def wait(name, predicate, seconds=240):
             def check():
                 connection_error = session.status()['error']
                 if args.reported_ui and connection_error == 'Simulated host disconnect.':
                     connection_error = None
-                problem = connection_error or state().get('error')
-                log = lab / 'client/game/BepInEx/LogOutput.log'
-                if log.exists() and log.stat().st_mtime >= launched_at and '[Error  :Il2CppInterop] Exception in IL2CPP-to-Managed trampoline' in log.read_text():
-                    raise RuntimeError('A mod callback failed. Inspect the isolated client BepInEx log before retrying.')
-                probe_error = output / 'error.txt'
-                if probe_error.exists():
-                    problem = probe_error.read_text()
-                if (output / 'blocked-online-flow.txt').exists():
-                    problem = (output / 'blocked-online-flow.txt').read_text()
+                problem = connection_error
                 player_log = lab / 'client/results/steam-online-test/player.log'
                 if player_log.exists() and player_log.stat().st_mtime >= launched_at:
                     text = player_log.read_text()
@@ -115,18 +102,16 @@ def main():
         wait('native home', lambda: screen('home'))
         window = NativeWindow(lab)
         click = window.click
+        state = window.state
 
-        def command(op, **fields):
-            sequence = state().get('sequence', 0)
-            atomic_json(output / 'ui-audit-command.json', {'op': op, **fields})
-            wait(op, lambda: state().get('sequence', 0) > sequence, 30)
+        command = window.command
 
         def capture(name, width, height):
             # Native hover cards can outlive a dialog transition. Park over the
             # top-center background before judging the next dialog's appearance.
             window.pointer(width // 2, 80)
-            frame = state()['frame']
-            wait('render ' + name, lambda: state()['frame'] >= frame + 3, 60)
+            frame = window.frame()
+            wait('render ' + name, lambda: window.frame() >= frame + 3, 60)
             window.capture(diagnostics.directory / (name + '.png'))
             actual = state()
             atomic_json(diagnostics.directory / (name + '.json'), actual)

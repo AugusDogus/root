@@ -58,9 +58,13 @@ public sealed class VagabondBottomRow : MonoBehaviour
         var right = canvas.InverseTransformPoint(corners[0]).x - 12;
         // Native animations own anchoredPosition. Move the anchor instead so
         // hiding, showing, and hovering the hand retain their stock animations.
-        var anchor = ((left + right) / 2 - hand.anchoredPosition.x - canvas.rect.xMin) / canvas.rect.width;
-        hand.anchorMin = new Vector2(anchor, hand.anchorMin.y);
-        hand.anchorMax = new Vector2(anchor, hand.anchorMax.y);
+        var area = canvas.rect;
+        if (area.width <= 0) return;
+        var anchor = ((left + right) / 2 - hand.anchoredPosition.x - area.xMin) / area.width;
+        var min = hand.anchorMin;
+        var max = hand.anchorMax;
+        if (Mathf.Abs(anchor - min.x) * area.width >= .1f) hand.anchorMin = new Vector2(anchor, min.y);
+        if (Mathf.Abs(anchor - max.x) * area.width >= .1f) hand.anchorMax = new Vector2(anchor, max.y);
         // Reserve the width of an angled card at the ends of the fan.
         var width = Mathf.Clamp(right - left - 240, 0, normalFanWidth);
         if (Mathf.Abs(fan.maxArea - width) < .1f) return;

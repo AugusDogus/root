@@ -99,6 +99,13 @@ class NativeLauncherSession:
         path = self.lab / 'client/session-status.json'
         if path.exists():
             state = json.loads(path.read_text())
+            if state['phase'] == 'stopped':
+                log = self.lab / 'client/results/steam-online-test/player.log'
+                if self.started is not None and log.exists() and log.stat().st_mtime >= self.started:
+                    with log.open('rb') as stream:
+                        if b'Exception: Steam not found' in stream.read(1 << 20):
+                            raise RuntimeError('Root could not reach Steam. Open Steam, sign in, then retry the isolated test.')
+                raise RuntimeError(f'The isolated client stopped before the test finished. Check {log}.')
         state['saves'] = sorted(file.name for file in (self.lab / 'saves').glob('*.json'))
         return state
 
@@ -133,7 +140,8 @@ class NativeLauncherSession:
             status = self.lab / 'client/session-status.json'
             if not status.exists():
                 return
-            (self.lab / 'client/session-command.txt').write_text('quit')
+            if json.loads(status.read_text())['phase'] != 'stopped':
+                (self.lab / 'client/session-command.txt').write_text('quit')
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 if json.loads(status.read_text())['phase'] == 'stopped':

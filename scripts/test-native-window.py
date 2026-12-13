@@ -154,6 +154,21 @@ class WindowTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'native UI callback'):
                     session.check_callbacks()
 
+    def test_stopped_client_explains_missing_steam_without_a_menu_timeout(self):
+        session = NativeLauncherSession(self.lab)
+        log = self.lab / 'client/results/steam-online-test/player.log'
+        log.parent.mkdir(parents=True)
+        log.write_text('SteamApi_Init failed with NoSteamClient\nException: Steam not found\n')
+        (self.lab / 'client/session-status.json').write_text('{"phase":"stopped","error":""}')
+        session.started = log.stat().st_mtime + 1
+        with self.assertRaisesRegex(RuntimeError, 'client stopped'):
+            session.status()
+        session.started = log.stat().st_mtime - 1
+        with self.assertRaisesRegex(RuntimeError, 'Open Steam'):
+            session.status()
+        (self.lab / 'client/session-status.json').write_text('{"phase":"menu","error":""}')
+        self.assertEqual(session.status()['phase'], 'menu')
+
     def test_a_crashed_lobby_cannot_configure_the_next_studio(self):
         probe = self.lab / 'client/results/online-setup-probe'
         session = NativeLauncherSession(self.lab)

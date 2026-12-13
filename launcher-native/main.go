@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Payloads are assembled and verified by scripts/package-native-launcher.py.
@@ -132,8 +133,10 @@ func run() (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	progress := func(message string) { log.Print(message) }
+	var closeWindow func()
 	if !*headless {
-		update, closeWindow := OpenProgress(inst)
+		var update func(string)
+		update, closeWindow = OpenProgress(inst)
 		defer closeWindow()
 		progress = func(message string) { log.Print(message); update(message) }
 	}
@@ -167,7 +170,13 @@ func run() (result error) {
 	if err = rememberGame(*data, process); err != nil {
 		return errors.Join(err, process.Close())
 	}
-	// Root now owns its host, saves, and menu lifecycle. Do not wait or close it.
+	if closeWindow != nil {
+		closeWindow()
+		// Watch only the initial handoff. Root owns the game and its host.
+		startup, done := context.WithTimeout(ctx, 90*time.Second)
+		defer done()
+		return process.waitForMenu(startup)
+	}
 	return nil
 }
 

@@ -1,11 +1,54 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestStartupReportsMissingSteamEvenOnCleanExit(t *testing.T) {
+	game := &GameProcess{lab: t.TempDir(), done: make(chan struct{})}
+	log := filepath.Join(game.lab, "results", "steam-menu", "player.log")
+	discoveryWrite(t, log, "SteamClient.Init failed on try 1\nException: Steam not found\r\n")
+	close(game.done)
+	if err := game.waitForMenu(context.Background()); err == nil || !strings.Contains(err.Error(), "Open Steam") {
+		t.Fatalf("silent Steam failure: %v", err)
+	}
+	game.started = time.Now().Add(time.Minute)
+	if err := game.waitForMenu(context.Background()); err != nil {
+		t.Fatalf("misreported the previous session's failure: %v", err)
+	}
+	game.started = time.Time{}
+	discoveryWrite(t, log, "SteamClient.Init failed on try 1\n")
+	if err := game.waitForMenu(context.Background()); err != nil {
+		t.Fatalf("a retry or deliberate close was reported as a startup failure: %v", err)
+	}
+	game.err = errors.New("exit status 1")
+	if err := game.waitForMenu(context.Background()); !errors.Is(err, game.err) {
+		t.Fatalf("process error lost: %v", err)
+	}
+}
+
+func TestStartupReturnsControlToTheGame(t *testing.T) {
+	game := &GameProcess{lab: t.TempDir(), done: make(chan struct{})}
+	discoveryWrite(t, filepath.Join(game.lab, "native-menu-ready"), "ready")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := game.waitForMenu(ctx); err != nil || ctx.Err() != nil {
+		t.Fatalf("launcher did not release the running game: %v", err)
+	}
+	if err := os.Remove(filepath.Join(game.lab, "native-menu-ready")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := game.waitForMenu(ctx); err != nil {
+		t.Fatalf("ending observation must leave a still-loading game alone: %v", err)
+	}
+}
 
 func TestGameEnvironmentStripsInheritedLabConfiguration(t *testing.T) {
 	t.Setenv("ROOT_LAB_SAVE_FILE", "/unrelated-save")

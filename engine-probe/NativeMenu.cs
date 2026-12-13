@@ -133,6 +133,14 @@ internal sealed class NativeMenu
         foreach (var button in landing.GetComponentsInChildren<Button>(true))
             if (!button.name.Contains("Settings", StringComparison.Ordinal)) button.gameObject.SetActive(false);
         Home();
+        if (playerLaunch)
+        {
+            // Release the launcher's early-exit observer once the menu exists.
+            // A missing acknowledgement must not prevent the player from playing.
+            try { File.WriteAllText(Path.Combine(lab, "native-menu-ready"), "ready"); }
+            catch (Exception issue) when (issue is IOException or UnauthorizedAccessException)
+            { Debug.LogWarning($"Could not signal menu readiness to the launcher: {issue.Message}"); }
+        }
         if (failure is { } error) Error(error);
     }
 

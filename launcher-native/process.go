@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +39,7 @@ func gameArguments(output, mode string, muted, headless bool) []string {
 type GameProcess struct {
 	cmd       *exec.Cmd
 	lab       string
+	started   time.Time
 	proton    string
 	done      chan struct{}
 	mu        sync.Mutex
@@ -46,6 +49,45 @@ type GameProcess struct {
 }
 
 func (game *GameProcess) Done() <-chan struct{} { return game.done }
+
+// Unity exits with status 0 when it cannot connect to Steam. Only trust the
+// terminal diagnostic on an early exit, never an individual sign-in retry.
+func (game *GameProcess) waitForMenu(ctx context.Context) error {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for !regularFile(filepath.Join(game.lab, "native-menu-ready")) {
+		select {
+		case <-ctx.Done():
+			// A slow startup is still owned by Root. Never kill it on timeout.
+			return nil
+		case <-game.Done():
+			path := filepath.Join(game.lab, "results", "steam-menu", "player.log")
+			if steamStartupFailed(path, game.started) {
+				return errors.New("Root could not reach Steam. Open Steam, sign in, then reopen Root Six Player")
+			}
+			if err := game.Err(); err != nil {
+				return fmt.Errorf("Root closed before the menu opened. Check %s and try again: %w", filepath.Dir(path), err)
+			}
+			return nil
+		case <-ticker.C:
+		}
+	}
+	return nil
+}
+
+func steamStartupFailed(path string, started time.Time) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(started) {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	return err == nil && bytes.Contains(data, []byte("Exception: Steam not found"))
+}
 
 func (game *GameProcess) Err() error {
 	game.mu.Lock()
@@ -140,11 +182,12 @@ func StartGame(inst Installation, dataRole string, mode string, opts GameOptions
 		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = log, log
+	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		log.Close()
 		return nil, fmt.Errorf("Root could not start. Check %s; your Steam installation was not changed: %w", output, err)
 	}
-	game := &GameProcess{cmd: cmd, lab: lab, proton: proton, done: make(chan struct{})}
+	game := &GameProcess{cmd: cmd, lab: lab, started: started, proton: proton, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
 		closeErr := log.Close()

@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../engine-probe/SupportDiagnostics.cs" Link="SupportDiagnostics.cs" />
     <Compile Include="../../engine-probe/PrivateSession.cs" Link="PrivateSession.cs" />
+    <Compile Include="../../engine-probe/SavedMatch.cs" Link="SavedMatch.cs" />
     <Compile Include="../../engine-probe/AuthorityOwner.cs" Link="AuthorityOwner.cs" />
     <Compile Include="../../engine-probe/AuthorityWire.cs" Link="AuthorityWire.cs" />
     <Compile Include="../../engine-probe/MatchChat.cs" Link="MatchChat.cs" />

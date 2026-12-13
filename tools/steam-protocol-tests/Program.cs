@@ -16,6 +16,7 @@ LobbyTests.Run();
 ChatTests.Run();
 HostClockTests.Run();
 PrivateSessionTests.Run();
+SavedMatchTests.Run();
 SupportDiagnosticsTests.Run();
 var invite = new SteamInvitation(0x0110000100000001, 501, 6, new string('a', 32));
 Check(SteamInvitation.TryParse(invite.Encode(), out var decoded) && decoded == invite, "Invitation round trip");

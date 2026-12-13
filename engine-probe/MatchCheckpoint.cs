@@ -10,16 +10,14 @@ namespace RootEngineProbe;
 // keeps it private. Seat credentials are deliberately regenerated on restart.
 internal static class MatchCheckpoint
 {
-    private const string GameBuild = "22238765";
-    private const long MaximumBytes = 64 * 1024 * 1024;
     private sealed record Document(int Version, string Build, JsonElement Initialization, string?[] CompletionMessages, ChatEntry[]? Chat = null, SavedTurnTimer[]? Timers = null);
 
     public static HostedMatch Load(string path)
     {
-        if (new FileInfo(path).Length > MaximumBytes)
+        if (new FileInfo(path).Length > SavedMatch.MaximumBytes)
             throw new InvalidDataException("Checkpoint exceeds 64 MiB. The file was not changed.");
         var document = JsonSerializer.Deserialize<Document>(File.ReadAllText(path));
-        if (document is null || document.Version is not (1 or 2 or 3 or 4) || document.Build != GameBuild ||
+        if (document is null || !SavedMatch.Compatible(document.Version, document.Build) ||
             document.Initialization.ValueKind != JsonValueKind.Object || document.CompletionMessages?.Length != 6)
             throw new InvalidDataException("Checkpoint format or game build is incompatible. The file was not changed.");
         dwd.core.data.ReflectionTypeInitializer.Initialize();
@@ -86,7 +84,7 @@ internal static class MatchCheckpoint
         init.currentTurnPlayer = host.Match.ActiveAccountID;
         using var native = JsonDocument.Parse(JSON.ToJSON(init, false));
         // Older mods cannot restore stable seats while factions are still being drafted.
-        var checkpoint = new Document(4, GameBuild, native.RootElement, host.CompletionMessages, host.Chat.Messages, host.Timers.Capture(host));
+        var checkpoint = new Document(4, SavedMatch.GameBuild, native.RootElement, host.CompletionMessages, host.Chat.Messages, host.Timers.Capture(host));
         var directory = Path.GetDirectoryName(Path.GetFullPath(path));
         if (directory is null) throw new InvalidDataException("Checkpoint path has no directory.");
         Directory.CreateDirectory(directory);
@@ -96,7 +94,7 @@ internal static class MatchCheckpoint
             using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 JsonSerializer.Serialize(file, checkpoint);
-                if (file.Length > MaximumBytes)
+                if (file.Length > SavedMatch.MaximumBytes)
                     throw new InvalidDataException("Checkpoint exceeds 64 MiB. The previous checkpoint was not changed.");
                 file.Flush(true);
             }

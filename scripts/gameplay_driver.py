@@ -1,5 +1,13 @@
 """Seeded legal-action policy for exercising the six-faction match."""
 
+
+def disabled_buttons(buttons):
+    # CoreAttributes.Disabled is serialized as attribute 500041. Keep the
+    # original indexes because they are used in the native response.
+    return {index for index, button in enumerate(buttons)
+            if any(attribute['name'] == 500041 and attribute['value'] for attribute in button)}
+
+
 def cancel_destination(selection):
     if selection['name'] != 'SelectionWithTargetsRequired':
         return None
@@ -40,17 +48,16 @@ def choose(selection, rng, undo_ids):
     name = selection['name']
     if name == 'RiverfolkPricesRequired':
         return {**request, 'op': 'prices', 'handCard': 1, 'riverboats': 1, 'mercenaries': 1}
-    if name in ('ArchetypeCustomChoiceRequired', 'CustomChoiceRequired'):
-        if value['prompt']['id'].endswith('.BuyRiverfolkServices'):
-            # Root's registered Disabled attribute excludes unaffordable or
-            # already purchased services. Exercise purchases as well as decline.
-            available = [index for index, button in enumerate(value['buttons'])
-                         if not any(attribute['name'] == 500041 and attribute['value'] for attribute in button)]
-            if not value.get('forced', True) and (not available or rng.randrange(4) == 0):
-                return {**request, 'op': 'custom', 'choice': None}
-            if not available:
-                raise ValueError('No available Riverfolk service for a forced choice')
-            return {**request, 'op': 'custom', 'choice': rng.choice(available)}
+    if name == 'ArchetypeCustomChoiceRequired':
+        disabled = disabled_buttons(value['buttons'])
+        available = [index for index in range(len(value['buttons'])) if index not in disabled]
+        prompt = value['prompt']['id']
+        if not value['forced'] and (not available or (prompt.endswith('.BuyRiverfolkServices') and rng.randrange(4) == 0)):
+            return {**request, 'op': 'custom', 'choice': None}
+        if not available:
+            raise ValueError(f'No enabled button for forced choice {prompt}')
+        return {**request, 'op': 'custom', 'choice': rng.choice(available)}
+    if name == 'CustomChoiceRequired':
         return {**request, 'op': 'custom', 'choice': rng.randrange(len(value['buttons']))}
     if name == 'IntChoiceRequired':
         return {**request, 'op': 'custom', 'choice': value['min']}
@@ -60,6 +67,12 @@ def choose(selection, rng, undo_ids):
     for source, information in value['targetMap'].items():
         if any(item.get('targetPrompt', {}).get('id') == 'undoAbility.prompt' for item in information):
             undo_ids.add(source)
+    # Sway auto-selects the source but still permits finishing the phase.
+    # Root lists ministers even with no eligible cards. A failed reveal
+    # can also return to the ordinary minister prompt for another try.
+    if not value['forced'] and (prompt == 'prompt.duchy.sway.minister.noneavailable'
+                                or (prompt == 'prompt.duchy.sway.minister' and rng.randrange(2) == 0)):
+        return {**request, 'op': 'pass'}
     if not value['forced'] and ('.undo.' in prompt or prompt.endswith(('.ChooseDecrees', '.NoActions'))):
         return {**request, 'op': 'pass'}
     # Optional phases can keep offering sources after an attempted action.

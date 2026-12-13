@@ -22,7 +22,7 @@ def main():
     process.check_returncode()
     results = json.loads((directory / 'native-results.json').read_text())
     kinds = Counter(row.get('kind') or row.get('mode') or 'custom' for row in results)
-    required = {'entities': 440, 'groups': 144, 'numeric': 42, 'native-action-response': 8, 'custom': 3,
+    required = {'entities': 440, 'groups': 144, 'numeric': 42, 'native-action-response': 8, 'custom': 3, 'button-availability': 3,
                 'AsMuchAsPossibleButNoMoreThan': 16, 'AsLittleAsPossibleButNoLessThan': 16, 'movement-cancel': 1}
     assert not Counter(required) - kinds, ('Missing native cases', Counter(required) - kinds)
     print(f'PASS: {len(results)} native selection cases, {dict(kinds)}')

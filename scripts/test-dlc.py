@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise DLC setup and turns in muted, isolated native six-seat matches."""
-from collections import Counter
+from collections import Counter, deque
 import argparse
 import json
 import os
@@ -20,8 +20,12 @@ from runtime import GameProcess
 from steam import discover
 from network import exchange
 from selection_messages import latest_selection
-from gameplay_driver import choose
+from gameplay_driver import choose, disabled_buttons
+from gameplay_checks import check_private_snapshots, check_progress, check_victory
 from recovery_checks import canonical
+from test_budget import require_test_budget
+from test_client_support import prepared_lab
+from test_diagnostics import atomic_json
 
 BASE = [0, 1, 2, 3, 6, 7]
 MARAUDER = [14, 15, 8, 9, 6, 7]
@@ -50,43 +54,83 @@ CASES = [
 ]
 
 
-def run_case(lab, name, setup, resume_checkpoint=None):
+def human_seats(setup):
+    return [seat for seat, faction in enumerate(setup['Factions'])
+            if not 10 <= faction <= 13 and setup.get('AI', [None] * 6)[seat] is None]
+
+
+def read_seats(request, cursors, selections):
+    replies = {}
+    for seat, cursor in cursors.items():
+        action = {'op': 'join'} if cursor is None else {'op': 'poll', 'after': cursor}
+        reply = request(seat, action)
+        assert reply['ok'], (seat + 1, action['op'], reply.get('error'))
+        cursors[seat] = reply['next']
+        selections[seat] = latest_selection(reply, None if reply['reset'] else selections[seat])
+        replies[seat] = reply
+    return replies
+
+
+def finish_match(report, replies, request, decisions_by_seat):
+    assert all(not reply['reset'] for reply in replies.values()), 'Expected live results before rejoining'
+    winner, standings, counts = check_victory([replies[seat] for seat in range(6)])
+    assert all(decisions_by_seat[seat] > 0 for seat in range(6)), 'A seat never made a decision'
+    rejoined = [request(seat, {'op': 'join'}) for seat in range(6)]
+    assert all(reply['ok'] and reply['reset'] and len(reply['messages']) == 2 for reply in rejoined)
+    restored_winner, restored, _ = check_victory(rejoined)
+    assert restored == standings and restored_winner == winner, 'Rejoining changed the final results'
+    report.update(winnerSeat=winner, liveAndRejoinedStandingsAgree=True, nativeLogCounts=dict(counts),
+                  standings=[{key: row[key] for key in ('faction', 'score', 'didWin', 'wasDominanceWin')}
+                             for row in standings])
+
+
+def run_case(lab, name, setup, resume_checkpoint=None, *, to_victory=False, exercise_disabled=False):
     seed = int(os.environ.get('ROOT_DLC_TEST_SEED', '12345'))
-    (lab / 'host/results/server/pending.json').unlink(missing_ok=True)
-    (lab / 'host/match-setup.json').write_text(json.dumps(setup))
+    setup_file = lab / 'host/match-setup.json'
     scratch = tempfile.TemporaryDirectory(prefix='dlc-recovery-', dir=lab)
     checkpoint = Path(scratch.name) / 'checkpoint.json' if resume_checkpoint or name.startswith(('clockwork', 'ai-')) or name == 'vagabond-pair-1' else None
     if resume_checkpoint:
         shutil.copy2(resume_checkpoint, checkpoint)
-    game = GameProcess(discover(), lab / 'host', 'server', headless=True, save=checkpoint,
-                       resume=resume_checkpoint is not None, test_seed=seed)
+    with setup_file.open('x') as file:
+        json.dump(setup, file)
+    game = None
     endpoint = None
     report = {'name': name, 'status': 'failed', 'setup': setup, 'seed': seed}
     prompts = Counter()
     decisions_by_seat = Counter()
+    recent = deque(maxlen=60)
+    disabled_checks = []
     latest = None
     try:
+        (lab / 'host/results/server/pending.json').unlink(missing_ok=True)
+        game = GameProcess(discover(), lab / 'host', 'server', headless=True, save=checkpoint,
+                           resume=resume_checkpoint is not None, test_seed=seed)
         endpoint = game.endpoint()
         def request(seat, body):
             return json.loads(exchange(endpoint['port'], json.dumps({**body, 'token': endpoint['tokens'][seat]}).encode()))
-        humans = [seat for seat, faction in enumerate(setup['Factions']) if not 10 <= faction <= 13 and setup.get('AI', [None] * 6)[seat] is None]
+        humans = human_seats(setup)
         for seat in set(range(6)) - set(humans):
             response = request(seat, {'op': 'join'})
             assert response == {'ok': False, 'error': 'BotSeat'}, f"AI seat {seat + 1}: ok={response.get('ok')}, error={response.get('error')}"
         rng = random.Random(seed)
         undo_ids = set()
-        cursors = {seat: 0 for seat in humans}
+        cursors = {seat: None for seat in humans}
         selections = {seat: None for seat in humans}
-        for step in range(400):
-            if step and step % 40 == 0:
-                print(f'{name}: {step} human decisions accepted', flush=True)
-            replies = {seat: request(seat, {'op': 'join'} if step == 0 else {'op': 'poll', 'after': cursors[seat]}) for seat in humans}
-            assert all(reply['ok'] for reply in replies.values()), replies
-            for seat, reply in replies.items():
-                cursors[seat] = reply['next']
-                selections[seat] = latest_selection(reply, selections[seat])
+        # A six-seat Winter game can still be scoring after 3,000 moves.
+        limit = 6000 if to_victory else 400
+        for step in range(limit + 1):
+            replies = read_seats(request, cursors, selections)
             latest = replies[humans[0]]
+            deadline = time.monotonic() + 30
+            while not any(selections.values()) and not latest['gameOver'] and time.monotonic() < deadline:
+                # Some native AI decisions finish on subsequent Unity frames.
+                time.sleep(.1)
+                replies = read_seats(request, cursors, selections)
+                latest = replies[humans[0]]
             assert [item['faction'] for item in latest['roster']] == setup['Factions']
+            scores = tuple(item['score'] for item in latest['roster'])
+            if step and step % 40 == 0:
+                print(f'{name}: {step} human decisions accepted, scores {scores}', flush=True)
             assert latest['setup']['Map'] == setup.get('Map', 0)
             assert latest['setup']['Deck'] == setup.get('Deck', 0)
             assert set(latest['setup']['Hirelings']) == set(setup.get('Hirelings', []))
@@ -98,24 +142,21 @@ def run_case(lab, name, setup, resume_checkpoint=None):
                     assert latest['lobby'][seat]['State'] == 'AI · ' + ['Easy', 'Medium', 'Hard'][difficulty]
             assert latest['setup']['BotTraits'] == setup.get('BotTraits', [[] for _ in range(6)])
             assert latest['setup']['VagabotCharacter'] == setup.get('VagabotCharacter', 1)
-            if (name != 'clockwork' and step >= 120 and all(decisions_by_seat[seat] >= 3 for seat in humans)) or latest['gameOver']:
-                report.update(status='passed', decisions=step, decisionsBySeat=dict(decisions_by_seat), gameOver=latest['gameOver'])
+            if to_victory and latest['gameOver']:
+                finish_match(report, replies, request, decisions_by_seat)
+                if exercise_disabled:
+                    assert disabled_checks, 'No disabled button was exercised during this match'
+            covered = name != 'clockwork' and step >= 120 and all(decisions_by_seat[seat] >= 3 for seat in humans)
+            if latest['gameOver'] or (covered and not to_victory):
+                report.update(status='passed', gameOver=latest['gameOver'])
                 break
+            if step == limit:
+                missing = 'a winner' if to_victory or name == 'clockwork' else 'the required seat coverage'
+                raise RuntimeError(f'Reached {limit} decisions without {missing}')
+            if to_victory and step % 100 == 0:
+                check_private_snapshots(endpoint)
+                report.setdefault('privateViewsCheckedAt', []).append(step)
             active = [(seat, selection) for seat, selection in selections.items() if selection is not None]
-            deadline = time.monotonic() + 30
-            while not active and not latest['gameOver'] and time.monotonic() < deadline:
-                # Some native AI decisions now finish on subsequent Unity frames.
-                time.sleep(.1)
-                replies = {seat: request(seat, {'op': 'poll', 'after': cursors[seat]}) for seat in humans}
-                assert all(reply['ok'] for reply in replies.values()), replies
-                for seat, reply in replies.items():
-                    cursors[seat] = reply['next']
-                    selections[seat] = latest_selection(reply, selections[seat])
-                latest = replies[humans[0]]
-                active = [(seat, selection) for seat, selection in selections.items() if selection is not None]
-            if latest['gameOver']:
-                report.update(status='passed', decisions=step, decisionsBySeat=dict(decisions_by_seat), gameOver=True)
-                break
             if not active:
                 raise RuntimeError('No human selection or game end after waiting 30 seconds for native AI')
             if step >= (15 if name.startswith('ai-') else 60) and checkpoint is not None and 'recovery' not in report:
@@ -140,22 +181,31 @@ def run_case(lab, name, setup, resume_checkpoint=None):
                 active = [(seat, selection) for seat, selection in selections.items() if selection is not None]
             seat, selection = active[0]
             prompt = selection['value']['prompt']['id']
-            prompts[prompt] += 1
-            decisions_by_seat[seat] += 1
+            if to_victory:
+                check_progress(recent, seat, prompt, scores)
             action = choose(selection, rng, undo_ids)
+            if (exercise_disabled and selection['name'] == 'ArchetypeCustomChoiceRequired'
+                    and action['choice'] is not None and prompt not in disabled_checks):
+                disabled = disabled_buttons(selection['value']['buttons'])
+                if disabled:
+                    # Immediately send the enabled choice with the same counter.
+                    # Rejection must leave the original decision playable.
+                    denied = request(seat, {**action, 'choice': min(disabled)})
+                    assert denied == {'ok': False, 'error': 'InvalidTarget'}, f'Disabled button accepted for {prompt}'
+                    disabled_checks.append(prompt)
             response = request(seat, action)
             if response != {'ok': True}:
                 (lab / 'dlc-failure.json').write_text(json.dumps({'selection': selection, 'action': action, 'response': response}, indent=2))
                 raise RuntimeError(f'{prompt}: {response}')
-        else:
-            raise RuntimeError(f'Insufficient seat coverage after 400 decisions: {dict(decisions_by_seat)}')
+            prompts[prompt] += 1
+            decisions_by_seat[seat] += 1
         return report
-    except Exception as error:
+    except Exception:
         failure_name = name + ('-replay' if resume_checkpoint else '')
         report['error'] = traceback.format_exc()
-        report['decisions'] = sum(decisions_by_seat.values())
         if latest is not None:
             report['actualSetup'] = latest['setup']
+            report['scores'] = [player['score'] for player in latest['roster']]
             (lab / f'{failure_name}-failed-replies.json').write_text(json.dumps(replies))
         if checkpoint is not None and checkpoint.exists():
             shutil.copy2(checkpoint, lab / f'{failure_name}-failed-checkpoint.json')
@@ -163,48 +213,67 @@ def run_case(lab, name, setup, resume_checkpoint=None):
             diagnostic = lab / 'host/results/server' / filename
             if diagnostic.exists():
                 shutil.copy2(diagnostic, lab / f'{failure_name}-{filename}')
-        shutil.copy2(lab / 'host/game/BepInEx/LogOutput.log', PROJECT / 'results' / f'dlc-{failure_name}-error.log')
+        plugin_log = lab / 'host/game/BepInEx/LogOutput.log'
+        if plugin_log.exists():
+            shutil.copy2(plugin_log, Path(os.environ['ROOT_TEST_RUN_DIR']) / f'dlc-{failure_name}-error.log')
         return report
     finally:
-        report['prompts'] = dict(prompts)
+        report.update(prompts=dict(prompts), decisions=sum(decisions_by_seat.values()), decisionsBySeat=dict(decisions_by_seat))
+        if exercise_disabled:
+            report['disabledChecks'] = disabled_checks
         if endpoint is not None and game.process.poll() is None:
             try:
                 exchange(endpoint['port'], json.dumps({'op': 'shutdown', 'token': endpoint['controlToken']}).encode())
                 game.process.wait(timeout=15)
             except (OSError, TimeoutError, subprocess.TimeoutExpired):
                 pass
-        game.close()
-        (lab / 'host/match-setup.json').unlink(missing_ok=True)
-        scratch.cleanup()
+        try:
+            if game is not None:
+                game.close()
+        finally:
+            setup_file.unlink(missing_ok=True)
+            scratch.cleanup()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cases', nargs='*', help='Case names; omit to test all configurations')
     parser.add_argument('--resume-checkpoint', type=Path, help='Replay one case from a disposable copy of a failed checkpoint')
+    parser.add_argument('--prepared-run', help='Use a release-lab prepared in this private test run')
+    parser.add_argument('--to-victory', action='store_true', help='Require six playable seats and matching final results through rejoin')
+    parser.add_argument('--exercise-disabled', action='store_true', help='Verify a disabled button is rejected before a legal choice')
     args = parser.parse_args()
     if set(args.cases) - {name for name, _ in CASES}:
         parser.error('Unknown DLC case name')
     if args.resume_checkpoint and (len(args.cases) != 1 or not args.resume_checkpoint.is_file()):
         parser.error('--resume-checkpoint requires one case and an existing checkpoint')
+    if args.to_victory and (not args.cases or any(len(human_seats(setup)) != 6 for name, setup in CASES if name in args.cases)):
+        parser.error('Choose six-human cases for --to-victory, such as hirelings-d and vagabonds.')
+    if args.exercise_disabled and not args.to_victory:
+        parser.error('--exercise-disabled requires --to-victory.')
+    require_test_budget()
     os.umask(0o077)
-    lab = PROJECT / '.lab/steam-game-probe'
+    lab = prepared_lab(args.prepared_run) if args.prepared_run else PROJECT / '.lab/steam-game-probe'
     reports = []
-    summary = PROJECT / 'results/dlc-tests.json'
+    directory = Path(os.environ['ROOT_TEST_RUN_DIR']) if args.to_victory or args.prepared_run else PROJECT / 'results'
+    summary = directory / 'dlc-tests.json'
     previous = json.loads(summary.read_text()) if summary.exists() else []
     by_name = {report['name']: report for report in previous}
     with lock_data(lab):
-        shutil.copy2(PROJECT / 'engine-probe/bin/Debug/net6.0/EngineProbe.dll', lab / 'host/game/BepInEx/plugins/EngineProbe.dll')
+        if not args.prepared_run:
+            shutil.copy2(PROJECT / 'engine-probe/bin/Debug/net6.0/EngineProbe.dll', lab / 'host/game/BepInEx/plugins/EngineProbe.dll')
         for name, setup in CASES:
             if args.cases and name not in args.cases:
                 continue
             print(f'Testing {name}…', flush=True)
-            report = run_case(lab, name, setup, args.resume_checkpoint)
+            report = run_case(lab, name, setup, args.resume_checkpoint, to_victory=args.to_victory,
+                              exercise_disabled=args.exercise_disabled)
             reports.append(report)
             by_name[name] = report
-            (PROJECT / 'results' / f'dlc-{name}-test.json').write_text(json.dumps(report, indent=2) + '\n')
-            summary.write_text(json.dumps([by_name[name] for name, _ in CASES if name in by_name], indent=2) + '\n')
-            print(json.dumps({key: value for key, value in report.items() if key != 'prompts'}), flush=True)
+            atomic_json(directory / f'dlc-{name}-test.json', report)
+            atomic_json(summary, [by_name[name] for name, _ in CASES if name in by_name])
+            print(json.dumps({key: report[key] for key in ('name', 'status', 'decisions', 'gameOver', 'winnerSeat')
+                              if key in report}), flush=True)
     if any(report['status'] != 'passed' for report in reports):
         raise SystemExit(1)
 

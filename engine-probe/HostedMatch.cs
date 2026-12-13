@@ -329,6 +329,10 @@ internal sealed class HostedMatch
             if (choice < integer.min || choice > integer.amount) return ChoiceResult.InvalidTarget;
         }
         else if (choice < 0 || choice >= count) return ChoiceResult.InvalidTarget;
+        // A disabled building is still in the list. Passing its index to
+        // Root can end the match without a winner in DuchyBuildAction.
+        else if (archetype is not null && TargetChoice.IsDisabled(archetype.Buttons[choice.Value]))
+            return ChoiceResult.InvalidTarget;
         var response = new dwd.core.match.messages.outgoing.GameCustomChoice(Match.TuberMatchInitData.gameID,
             choice is int number ? new Il2CppSystem.Nullable<int>(number) : new Il2CppSystem.Nullable<int>(), counter);
         Match.Write(response, SeatInitialization[seat].accountID);

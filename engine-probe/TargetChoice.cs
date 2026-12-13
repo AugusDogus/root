@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Canis.attributes;
 using Canis.utils.ids;
 using Networking.selection.targetinformation;
 using Networking.selection.targetresponse;
@@ -10,6 +11,9 @@ internal abstract record TargetChoice
     public abstract ChoiceResult Validate(TargetInformation information);
     public abstract TargetResponse ToNative();
     public abstract object ToWire();
+
+    public static bool IsDisabled(SerializableAttributes button) =>
+        button.AsReadOnly.GetAttributeValue(CoreAttributes.Disabled, false);
 
     public static ChoiceResult ValidateResponse(IEnumerable<TargetInformation> information, IReadOnlyList<TargetChoice> choices)
     {
@@ -62,7 +66,8 @@ internal abstract record TargetChoice
             if (information.TryCast<CustomChoiceTargetInformation>() is { } choice)
                 return Value >= 0 && Value < choice.Choices.Length ? ChoiceResult.Accepted : ChoiceResult.InvalidTarget;
             if (information.TryCast<CustomChoiceWithAttributesTargetInformation>() is { } attributed)
-                return Value >= 0 && Value < attributed.Choices.Length ? ChoiceResult.Accepted : ChoiceResult.InvalidTarget;
+                return Value >= 0 && Value < attributed.Choices.Length && !IsDisabled(attributed.Choices[Value])
+                    ? ChoiceResult.Accepted : ChoiceResult.InvalidTarget;
             return ChoiceResult.UnsupportedSelection;
         }
         public override TargetResponse ToNative() => new IntTargetResponse(Value);

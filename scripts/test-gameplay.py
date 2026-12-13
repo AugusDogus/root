@@ -13,7 +13,7 @@ import time
 from recovery_checks import crash_and_resume
 from test_client_support import exchange, stop
 from gameplay_driver import choose, choose_undo, cancel_destination
-from gameplay_checks import check_movement_retry, check_private_snapshots
+from gameplay_checks import check_movement_retry, check_private_snapshots, check_victory
 from gameplay_seats import GameplaySeats
 from alliance_actions import AllianceActions
 
@@ -101,21 +101,7 @@ def main():
                     seats.resign(active[0][0])
                     replies, active = seats.poll()
                 if any(reply['gameOver'] for reply in replies):
-                    assert len(replies) == 6 and all(reply['gameOver'] for reply in replies)
-                    winner = replies[0]['winner']
-                    assert winner is not None and all(reply['winner'] == winner for reply in replies)
-                    result['winnerSeat'] = next(i + 1 for i, p in enumerate(replies[0]['roster']) if p['account'] == winner)
-                    final_results = []
-                    for reply in replies:
-                        game_results, = [message['value']['msg']['value'] for message in reply['messages']
-                                         if message['name'] == 'SequenceMessage' and message['value']['msg']['name'] == 'GameResults']
-                        final_results.append(game_results['results'])
-                    assert all(players == final_results[0] for players in final_results), 'All six seats must receive the same final standings'
-                    assert len(final_results[0]) == 6
-                    assert any(player['didWin'] and (player['score'] >= 30 or player['wasDominanceWin']) for player in final_results[0]), 'Native winner must satisfy a victory condition'
-                    log_counts = Counter(attribute['value']['id'] for entry in game_results['actionLog']
-                                         for attribute in entry['attributes']
-                                         if isinstance(attribute.get('value'), dict) and 'id' in attribute['value'])
+                    result['winnerSeat'], standings, log_counts = check_victory(replies)
                     for expected in ['Log.initiate.battle', 'Log.Roll', 'Log.Casualties']:
                         assert log_counts[expected] > 0, f'Native game log did not demonstrate {expected}'
                     if args.resume_checkpoint is None:
@@ -130,14 +116,14 @@ def main():
                         result['spectators'] = {seat + 1: {'updates': view.updates, 'movements': view.movements}
                                                 for seat, view in seats.spectators.items()}
                     result['nativeLogCounts'] = dict(log_counts)
-                    result['standings'] = [{key: player[key] for key in ['faction', 'score', 'didWin', 'wasDominanceWin']} for player in final_results[0]]
+                    result['standings'] = [{key: player[key] for key in ['faction', 'score', 'didWin', 'wasDominanceWin']} for player in standings]
                     for seat, token in enumerate(endpoint['tokens']):
                         joined = exchange(endpoint, {'op': 'join', 'token': token})
                         assert joined['gameOver'] and len(joined['messages']) == 2
                         if seat in seats.spectators:
                             seats.spectators[seat].observe(joined)
                         assert joined['messages'][1]['value']['msg']['name'] == 'GameResults'
-                        assert joined['messages'][1]['value']['msg']['value']['results'] == final_results[0], 'A late join must receive the completed match standings'
+                        assert joined['messages'][1]['value']['msg']['value']['results'] == standings, 'A late join must receive the completed match standings'
                     if checkpoint is not None:
                         process, endpoint = crash_and_resume(PROJECT, process, endpoint, checkpoint, log)
                         assert all(exchange(endpoint, {'op': 'join', 'token': token})['gameOver'] for token in endpoint['tokens'])

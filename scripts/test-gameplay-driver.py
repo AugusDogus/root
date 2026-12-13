@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+from collections import deque
+import hashlib
+import json
 import os
 from pathlib import Path
 import random
@@ -6,9 +9,34 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from gameplay_driver import choose, choose_undo, cancel_destination
+from gameplay_checks import check_private_snapshots, check_progress, check_victory
 from gameplay_seats import GameplaySeats, Spectator
 from alliance_actions import AllianceActions
 from recovery_checks import crash_test_host
+from test_client_support import prepared_lab
+
+
+class PreparedLabTests(unittest.TestCase):
+    def test_prepared_run_requires_matching_packaged_plugins(self):
+        with tempfile.TemporaryDirectory() as directory, patch('test_client_support.TEST_RUNS', Path(directory).resolve()):
+            run = '20261213T000000Z-01234567'
+            lab = Path(directory).resolve() / run / 'release-lab'
+            for role in ('host', 'client'):
+                plugin = lab / role / 'game/BepInEx/plugins/EngineProbe.dll'
+                plugin.parent.mkdir(parents=True)
+                plugin.write_bytes(b'packaged')
+            manifest = {'version': 'test', 'plugin_sha256': hashlib.sha256(b'packaged').hexdigest()}
+            (lab / 'prepared.json').write_text(json.dumps(manifest))
+            self.assertEqual(prepared_lab(run), lab)
+            plugin.write_bytes(b'local')
+            with self.assertRaisesRegex(ValueError, 'client plugin'):
+                prepared_lab(run)
+            with self.assertRaisesRegex(ValueError, 'run ID'):
+                prepared_lab('../' + run)
+            if os.name == 'posix':
+                (lab / 'host/compatdata').symlink_to(directory)
+                with self.assertRaisesRegex(ValueError, 'prefix'):
+                    prepared_lab(run)
 
 
 @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'The isolated host crash test requires Linux')
@@ -48,6 +76,89 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(send.call_count, 1)
 
 
+class PrivateViewTests(unittest.TestCase):
+    def snapshots(self):
+        # Shared entity names are common with two Vagabonds. Only the owner
+        # may see their own hand, except for the public Riverfolk hand.
+        roster = [{'account': str(i), 'faction': faction} for i, faction in enumerate([3, 7, 5, 9, 8, 15])]
+        replies = []
+        for viewer in roster:
+            nodes = [{'entityName': 'Deck', 'children': []}]
+            for player in reversed(roster):
+                visible = viewer == player or player['faction'] == 7
+                cards = [player['account']] if visible else []
+                nodes.append({'entityName': 'Player', 'owningPlayerID': player['account'],
+                              'children': [{'entityName': 'Hand', 'children': cards}]})
+            state = {'playerAccounts': [viewer['account']], 'entities': {'children': nodes}}
+            message = {'name': 'SequenceMessage', 'value': {'msg': {'name': 'SerializedGameState', 'value': state}}}
+            replies.append({'ok': True, 'roster': roster, 'messages': [message]})
+        return replies
+
+    def test_hands_follow_accounts_and_public_faction(self):
+        with patch('gameplay_checks.exchange', side_effect=self.snapshots()):
+            result = check_private_snapshots({'tokens': range(6)})
+            self.assertEqual(result, {'ownHandCounts': [1] * 6, 'riverfolkPublicCards': 1})
+
+    def test_other_vagabond_cannot_see_the_first_hand(self):
+        views = self.snapshots()
+        nodes = views[2]['messages'][0]['value']['msg']['value']['entities']['children']
+        nodes[-1]['children'][0]['children'] = ['private']
+        with patch('gameplay_checks.exchange', side_effect=views):
+            with self.assertRaisesRegex(AssertionError, 'Seat 3 sees seat 1'):
+                check_private_snapshots({'tokens': range(6)})
+
+    def test_riverfolk_public_hand_must_agree(self):
+        views = self.snapshots()
+        nodes = views[2]['messages'][0]['value']['msg']['value']['entities']['children']
+        nodes[-2]['children'][0]['children'] = []
+        with patch('gameplay_checks.exchange', side_effect=views):
+            with self.assertRaisesRegex(AssertionError, 'Riverfolk'):
+                check_private_snapshots({'tokens': range(6)})
+
+
+class VictoryTests(unittest.TestCase):
+    def replies(self):
+        return [{'gameOver': True, 'winner': '5', 'roster': [{'account': str(i)} for i in range(6)],
+                 'messages': [{'name': 'SequenceMessage', 'value': {'msg': {'name': 'GameResults', 'value': {
+                     'results': [{'accountid': str(i), 'didWin': i == 5, 'score': 30 if i == 5 else i, 'wasDominanceWin': False}
+                                 for i in range(6)], 'actionLog': []}}}}]} for _ in range(6)]
+
+    def test_all_six_seats_must_agree_on_the_results(self):
+        replies = self.replies()
+        self.assertEqual(check_victory(replies)[0], 6)
+        replies[4]['messages'][0]['value']['msg']['value']['results'][0]['score'] = 24
+        with self.assertRaisesRegex(AssertionError, 'same final standings'):
+            check_victory(replies)
+
+    def test_a_winner_must_reach_a_victory_condition(self):
+        replies = self.replies()
+        for reply in replies:
+            reply['messages'][0]['value']['msg']['value']['results'][5]['score'] = 29
+        with self.assertRaisesRegex(AssertionError, 'victory condition'):
+            check_victory(replies)
+
+    def test_rules_error_with_six_identical_results_is_not_a_victory(self):
+        replies = self.replies()
+        for reply in replies:
+            reply['winner'] = None
+            for row in reply['messages'][0]['value']['msg']['value']['results']:
+                row.update(didWin=False, score=5)
+        with self.assertRaisesRegex(AssertionError, 'without a winner'):
+            check_victory(replies)
+
+    def test_winner_and_participants_must_match_the_roster_even_if_all_views_agree(self):
+        replies = self.replies()
+        for reply in replies:
+            reply['winner'] = '1'
+        with self.assertRaisesRegex(AssertionError, 'reported winner'):
+            check_victory(replies)
+        for reply in replies:
+            reply['winner'] = '5'
+            reply['messages'][0]['value']['msg']['value']['results'][1]['accountid'] = '0'
+        with self.assertRaisesRegex(AssertionError, 'roster'):
+            check_victory(replies)
+
+
 class SpectatorTests(unittest.TestCase):
     def test_finished_selection_cannot_hide_a_playable_message(self):
         watcher = Spectator(0)
@@ -79,6 +190,34 @@ class SpectatorTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_no_progress_requires_same_seat_and_scores_across_repeated_choices(self):
+        recent = deque(maxlen=6)
+        for step in range(20):
+            check_progress(recent, step % 2, 'reveal', (0, 0))
+        for step in range(20):
+            check_progress(recent, 0, 'reveal', (step, 0))
+        for step in range(5):
+            check_progress(recent, 1, ('reveal', 'unavailable')[step % 2], (20, 0))
+        with self.assertRaisesRegex(AssertionError, 'Seat 2.*reveal.*unavailable'):
+            check_progress(recent, 1, 'unavailable', (20, 0))
+
+    def test_duchy_can_end_sway_after_failing_to_reveal_enough_cards(self):
+        target = {'name': 'EntityListTargetInformation', 'forced': False, 'selected': True,
+                  'minimumToSelect': 0, 'numberToSelect': 1, 'validTargets': ['first', 'second'],
+                  'overrideKind': 'DuchySwayMinister'}
+        selection = {'name': 'SelectionWithTargetsRequired', 'value': {
+            'counter': 41, 'forced': False, 'ignoreFirst': True, 'sourceID': 'sway',
+            'prompt': {'id': 'prompt.duchy.sway.minister.noneavailable'}, 'targetMap': {'sway': [target]}}}
+        self.assertEqual(choose(selection, random.Random(0), set()), {'counter': 41, 'op': 'pass'})
+        with patch.dict(selection['value'], forced=True):
+            self.assertEqual(choose(selection, random.Random(0), set())['op'], 'targets')
+        with patch.dict(selection['value']['prompt'], id='prompt.duchy.sway.minister'):
+            actions = {choose(selection, random.Random(seed), set())['op'] for seed in range(20)}
+            self.assertEqual(actions, {'targets', 'pass'})
+            with patch.dict(selection['value'], forced=True):
+                self.assertTrue(all(choose(selection, random.Random(seed), set())['op'] == 'targets'
+                                    for seed in range(20)))
+
     def test_movement_cancel_only_skips_an_offered_optional_destination(self):
         target = {'name': 'EntityListTargetInformation', 'forced': False, 'minimumToSelect': 1,
                   'selected': True, 'validTargets': ['clearing'], 'numberToSelect': 1}
@@ -146,6 +285,22 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(choices, {None, 0, 2})
         selection['value']['buttons'] = [[{'name': 500041, 'value': True}]]
         self.assertIsNone(choose(selection, random.Random(0), set())['choice'])
+
+    def test_duchy_build_uses_only_enabled_buttons_at_their_original_indexes(self):
+        value = {'counter': 21, 'forced': False,
+                 'prompt': {'id': 'tuber.canis.abilities.UndergroundDuchyAbilities.DuchyChooseBuilding'},
+                 'buttons': [[{'name': 500041, 'value': False}], [{'name': 500041, 'value': True}]]}
+        selection = {'name': 'ArchetypeCustomChoiceRequired', 'value': value}
+        for enabled in (0, 1):
+            for seed in range(10):
+                self.assertEqual(choose(selection, random.Random(seed), set()),
+                                 {'op': 'custom', 'counter': 21, 'choice': enabled})
+            value['buttons'].reverse()
+        value['buttons'][0][0]['value'] = True
+        self.assertIsNone(choose(selection, random.Random(0), set())['choice'])
+        value['forced'] = True
+        with self.assertRaisesRegex(ValueError, 'DuchyChooseBuilding'):
+            choose(selection, random.Random(0), set())
 
     def test_optional_steps_can_end_even_when_sources_remain(self):
         selection = {'name': 'SelectionWithTargetsRequired', 'value': {

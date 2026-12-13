@@ -17,6 +17,7 @@ internal static class SelectionValidationProbe
         var failures = new List<string>();
         try
         {
+            dwd.core.data.ReflectionTypeInitializer.Initialize();
             NumericChoiceProbe.Run(results, failures);
             NativeActionResponseProbe.Run(results, failures);
             var ids = Enumerable.Range(0, 3).Select(_ => new EntityID(Guid.NewGuid().ToString())).ToArray();

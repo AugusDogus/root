@@ -1,3 +1,4 @@
+using Canis.attributes;
 using Networking.selection.targetinformation;
 using Networking.selection.targetresponse;
 using dwd.core.match.selection;
@@ -10,6 +11,21 @@ internal static class NumericChoiceProbe
 {
     public static void Run(List<object> results, List<string> failures)
     {
+        var buttons = new[]
+        {
+            new SerializableAttributes(),
+            Canis.json.JSON.Deserialize<SerializableAttributes>("[{\"name\":500041,\"value\":true}]"),
+            Canis.json.JSON.Deserialize<SerializableAttributes>("[{\"name\":500041,\"value\":false}]")
+        };
+        var attributed = new CustomChoiceWithAttributesTargetInformation { Choices = buttons };
+        for (var index = 0; index < buttons.Length; index++)
+        {
+            var actual = new TargetChoice.Number(index).Validate(attributed);
+            var expected = index == 1 ? ChoiceResult.InvalidTarget : ChoiceResult.Accepted;
+            if (actual != expected) failures.Add($"Attributed button {index}: expected {expected}, got {actual}");
+            results.Add(new { kind = "button-availability", index, ours = actual.ToString(),
+                button = Canis.json.JSON.ToJSON(buttons[index], false) });
+        }
         foreach (var forced in new[] { false, true })
         foreach (var minimum in new[] { 0, 1, 3 })
         foreach (var maximum in new[] { minimum, minimum + 3 })

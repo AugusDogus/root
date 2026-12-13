@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Exercise the isolated game input driver without a running display."""
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from native_window import NativeWindow, display_environment, menu_target
-from native_launcher_test import NativeLauncherSession
+from native_launcher_test import NativeLauncherSession, fixture_save, open_fixture
 from playtest import layout_errors, setup_errors
 
 
@@ -57,6 +59,36 @@ class WindowTests(unittest.TestCase):
         path.write_bytes(path.read_bytes().replace(b'steam-online-test', b'steam-menu'))
         with self.assertRaises(RuntimeError):
             display_environment(self.lab, self.proc)
+
+    def test_default_resume_uses_a_disposable_copy(self):
+        saves = self.lab / 'saves'
+        saves.mkdir()
+        original = saves / 'original.json'
+        original.write_text('{"Timers":[12],"Initialization":{"options":{"Timers":"1"}}}')
+        (saves / 'linked.json').symlink_to(original)
+        with fixture_save(self.lab, None, untimed=True) as copy:
+            self.assertNotEqual(copy, original)
+            data = json.loads(copy.read_text())
+            self.assertEqual(data['Timers'], [])
+            self.assertEqual(data['Initialization']['options']['Timers'], '0')
+            copy.write_text('changed by the authority')
+        self.assertFalse(copy.exists())
+        self.assertEqual(json.loads(original.read_text())['Timers'], [12])
+
+    def test_refuse_to_click_a_different_save(self):
+        original = self.lab / 'original.json'
+        original.write_text('{}')
+        with fixture_save(self.lab, original) as copy, patch.object(NativeWindow, 'click_menu') as click:
+            open_fixture(NativeWindow, copy)
+            click.assert_called_once_with('Save 1')
+            another = copy.parent / 'newer.json'
+            another.write_text('{}')
+            later = copy.stat().st_mtime + 10
+            os.utime(another, (later, later))
+            with self.assertRaisesRegex(RuntimeError, 'disposable'):
+                open_fixture(NativeWindow, copy)
+            self.assertEqual(click.call_count, 1)
+        self.assertTrue(another.exists())
 
     def test_click_uses_game_window_coordinates(self):
         with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \

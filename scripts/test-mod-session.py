@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from native_launcher_test import PROJECT, online_session
+from native_launcher_test import PROJECT, fixture_save, online_session, open_fixture
 sys.path.insert(0, str(PROJECT / 'launcher'))
 from test_budget import require_test_budget
 from test_diagnostics import Diagnostics
@@ -18,11 +18,8 @@ def main():
     os.umask(0o077)
     diagnostics = Diagnostics.from_environment()
     lab = PROJECT / '.lab/native-session-probe'
-    saves = sorted((file for file in (lab / 'saves').glob('*.json') if not file.is_symlink()),
-                   key=lambda file: (file.stat().st_mtime_ns, file.name), reverse=True)
-    assert saves, 'Run the native online lobby test to create a saved-match fixture first'
-    expected_save = saves[0].name
-    with online_session(lab) as session:
+    with fixture_save(lab, None, untimed=True) as target, online_session(lab) as session:
+        expected_save = target.name
         session.start()
 
         def wait(name, predicate, seconds=240):
@@ -45,7 +42,7 @@ def main():
         for attempt in (1, 2):
             window.click_menu('Resume a game')
             wait(f'open saved matches {attempt}', lambda: screen('saves'))
-            window.click_menu('Save 1')
+            open_fixture(window, target)
             wait(f'mod resumes host {attempt}', lambda: session.status()['phase'] == 'hosting')
             window.complete_zoom_tutorial()
             wait(f'interactive resumed board {attempt}', lambda: screen('playing'))

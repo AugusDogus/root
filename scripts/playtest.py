@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from native_launcher_test import PROJECT, fixture_save, online_session
+from native_launcher_test import PROJECT, fixture_save, online_session, open_fixture
 from native_window import NativeWindow
 from test_budget import require_test_budget
 from test_diagnostics import Diagnostics, atomic_json
@@ -168,10 +168,10 @@ class Playtest:
         record('setup')
         self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsBack')
         self.wait('home')
-        with fixture_save(self.session.lab, checkpoint, untimed=True):
+        with fixture_save(self.session.lab, checkpoint, untimed=True) as target:
             self.window.click_menu('Resume a game')
             self.wait('saves')
-            self.window.click_menu('Save 1')
+            open_fixture(self.window, target)
             self.enter_board()
             record('playing')
             self.window.click_menu('Match')
@@ -373,8 +373,8 @@ def main():
             playtest.lineup()
         elif args.journey == 'talk':
             from board_playtest import talk
-            with fixture_save(session.lab, args.fixture, untimed=True):
-                talk(playtest)
+            with fixture_save(session.lab, args.fixture, untimed=True) as target:
+                talk(playtest, target)
         elif args.journey == 'profile':
             playtest.profile(args.fixture)
             return

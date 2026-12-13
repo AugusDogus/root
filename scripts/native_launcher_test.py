@@ -138,13 +138,29 @@ class NativeLauncherSession:
                 self.log.close()
 
 
+def latest_save(folder):
+    # Match SavedMatch.List ordering, including the 100 ns timestamp resolution.
+    saves = (file for file in folder.glob('*.json') if not file.is_symlink() and file.is_file())
+    return max(saves, key=lambda file: (file.stat().st_mtime_ns // 100, file.name), default=None)
+
+
+def open_fixture(window, target):
+    if not target.name.startswith('ui_audit_') or latest_save(target.parent) != target:
+        raise RuntimeError('The disposable checkpoint is no longer first. No saved match was opened.')
+    window.click_menu('Save 1')
+
+
 @contextmanager
 def fixture_save(lab, source, untimed=False):
-    if source is None:
-        yield None
-        return
+    """Give the native host a private copy even when using the latest lab save."""
     folder = lab / 'saves'
+    if folder.is_symlink():
+        raise RuntimeError('The lab saves directory must not be a link.')
     folder.mkdir(exist_ok=True)
+    if source is None:
+        source = latest_save(folder)
+        if source is None:
+            raise FileNotFoundError('Run the isolated online lobby journey first to create a saved match.')
     target = None
     try:
         with source.open('rb') as checkpoint, tempfile.NamedTemporaryFile(

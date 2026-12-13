@@ -9,7 +9,7 @@ import time
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'launcher'))
-from native_launcher_test import fixture_save, online_session
+from native_launcher_test import fixture_save, online_session, open_fixture
 from native_window import NativeWindow
 
 
@@ -63,10 +63,10 @@ def main():
         print('Native menu visible.', flush=True)
         if '--completed-only' in sys.argv:
             assert completed is not None, '--completed-only requires --completed CHECKPOINT'
-            fixtures.enter_context(fixture_save(lab, completed))
+            target = fixtures.enter_context(fixture_save(lab, completed))
             window.click_menu('Resume a game')
             screen('saves')
-            window.click_menu('Save 1')
+            open_fixture(window, target)
             screen('results')
             capture('native-menu-results.png')
             window.click_menu('View final board')
@@ -172,10 +172,10 @@ def main():
         assert session.endpoint is None, 'Return to menu left the old authority running'
         assert session.status()['saves'], 'Return to menu lost the hosted save'
         if completed is not None:
-            fixtures.enter_context(fixture_save(lab, completed))
+            target = fixtures.enter_context(fixture_save(lab, completed))
             window.click_menu('Resume a game')
             screen('saves')
-            window.click_menu('Save 1')
+            open_fixture(window, target)
             screen('results')
             time.sleep(20)
             capture('native-menu-results.png')

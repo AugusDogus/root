@@ -3,15 +3,16 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+from native_launcher_test import open_fixture
 from network import exchange
 from test_diagnostics import atomic_json
 
 
-def talk(test):
+def talk(test, target):
     window = test.window
     window.click_menu('Resume a game')
     test.wait('saves')
-    window.click_menu('Save 1')
+    open_fixture(window, target)
     test.enter_board()
     endpoint = test.session.endpoint
     assert endpoint and window.state()['simulatedInvitations'], 'An isolated table is required'

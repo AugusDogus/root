@@ -6,9 +6,10 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
 import subprocess
+import sys
 import time
-import tempfile
 from recovery_checks import crash_and_resume
 from selection_messages import latest_selection
 from test_client_support import exchange, stop
@@ -17,7 +18,8 @@ from gameplay_checks import check_private_snapshots
 from alliance_actions import AllianceActions
 
 PROJECT = Path(__file__).resolve().parents[1]
-
+sys.path.insert(0, str(PROJECT / 'launcher'))
+from test_budget import require_test_budget
 
 
 def main():
@@ -25,10 +27,12 @@ def main():
     parser.add_argument('--seed', type=int, default=12345)
     parser.add_argument('--steps', type=int, default=1500)
     parser.add_argument('--restart-at', type=int, help='Autosave, crash the native host at this decision, and resume')
-    parser.add_argument('--resume-checkpoint', type=Path, help='Continue an existing test checkpoint')
+    parser.add_argument('--resume-checkpoint', type=Path, help='Play a private copy of an existing test checkpoint')
     parser.add_argument('--exercise-undo', action='store_true', help='Submit each offered Undo prompt once per seat, then continue to victory')
     parser.add_argument('--alliance-actions', action='store_true', help='Stop after recruiting, organizing, and undoing Organize through the authority')
     args = parser.parse_args()
+    require_test_budget()
+    os.umask(0o077)
     output = PROJECT / ('.lab/results/recovery-gameplay' if args.restart_at is not None or args.resume_checkpoint else '.lab/results/gameplay')
     output.mkdir(parents=True, exist_ok=True)
     endpoint_file = PROJECT / '.lab/results/server/endpoint.json'
@@ -45,16 +49,14 @@ def main():
     extra = {}
     if args.restart_at is not None:
         assert 0 < args.restart_at < args.steps
-    if args.resume_checkpoint:
-        checkpoint = args.resume_checkpoint.resolve()
-        assert checkpoint.is_file()
-        extra = {'ROOT_LAB_SAVE_FILE': str(checkpoint), 'ROOT_LAB_RESUME': '1'}
-    elif args.restart_at is not None:
-        # Reserve a unique name, then let the new host create its private save.
-        with tempfile.NamedTemporaryFile(dir=output, prefix='checkpoint-', suffix='.json', delete=False) as file:
-            checkpoint = Path(file.name)
-        checkpoint.unlink()
-        extra = {'ROOT_LAB_SAVE_FILE': str(checkpoint), 'ROOT_LAB_RESUME': '0'}
+    if args.resume_checkpoint or args.restart_at is not None:
+        # The host autosaves during play. Keep both its save and recovery
+        # evidence in this run, away from the original reproduction.
+        checkpoint = Path(os.environ['ROOT_TEST_RUN_DIR']) / 'checkpoint.json'
+        if args.resume_checkpoint:
+            with args.resume_checkpoint.open('rb') as source, checkpoint.open('xb') as copy:
+                shutil.copyfileobj(source, copy)
+        extra = {'ROOT_LAB_SAVE_FILE': str(checkpoint), 'ROOT_LAB_RESUME': '1' if args.resume_checkpoint else '0'}
     with (output / 'launch.log').open('w') as log, (output / 'trace.jsonl').open('w') as trace:
         process = subprocess.Popen(['bash', 'scripts/run-lab.sh', 'server'], cwd=PROJECT,
                                    env={**os.environ, 'ROOT_LAB_TEST_SEED': str(args.seed), 'ROOT_LAB_LIFETIME_SECONDS': '1800', **extra},

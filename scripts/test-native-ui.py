@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import time
 
-from native_launcher_test import PROJECT, fixture_save, online_session
+from native_launcher_test import PROJECT, fixture_save, online_session, open_fixture
 from test_diagnostics import Diagnostics, atomic_json
 sys.path.insert(0, str(PROJECT / 'launcher'))
 from test_budget import require_test_budget
@@ -75,7 +75,7 @@ def main():
         (output / name).unlink(missing_ok=True)
     evidence = []
     untimed = args.explore_item or args.reported_ui or args.hud or args.table
-    with fixture_save(lab, args.fixture, untimed=untimed), online_session(lab) as session:
+    with fixture_save(lab, args.fixture, untimed=untimed) as target, online_session(lab) as session:
         launched_at = time.time()
         session.start()
 
@@ -149,7 +149,7 @@ def main():
         wait('back from setup', lambda: screen('home'))
         window.click_menu('Resume a game')
         wait('saved matches', lambda: screen('saves'))
-        window.click_menu('Save 1')
+        open_fixture(window, target)
         wait('resumed board', lambda: (lab / 'client/native-menu-screen').read_text() == 'playing' and
              any(panel['count'] == 6 for panel in state().get('panels', [])))
         session.assert_launcher_exited()

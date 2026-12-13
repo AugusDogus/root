@@ -7,6 +7,8 @@ from native_launcher_test import open_fixture
 from network import exchange
 from test_diagnostics import atomic_json
 
+LONG_NAME = 'Guest with a very long woodland name <b>1234567890</b>'
+
 
 def talk(test, target):
     window = test.window
@@ -17,8 +19,8 @@ def talk(test, target):
     endpoint = test.session.endpoint
     assert endpoint and window.state()['simulatedInvitations'], 'An isolated table is required'
 
-    def guest(op, **fields):
-        payload = json.dumps({'op': op, 'token': endpoint['tokens'][1], **fields}).encode()
+    def request(op, *, seat=2, **fields):
+        payload = json.dumps({'op': op, 'token': endpoint['tokens'][seat - 1], **fields}).encode()
         response = json.loads(exchange(endpoint['port'], payload))
         assert response['ok'], response.get('error')
         return response
@@ -36,62 +38,82 @@ def talk(test, target):
         test.wait(screen)
         test.measure(label)
 
-    joined = guest('join', name='Guest with a very long woodland name <b>1234567890</b>')
+    joined = request('join', name=LONG_NAME)
+    expected = {
+        0: 'Marquise de Cat, all those sawmills and still no plan?',
+        1: 'Eyrie Dynasties, your decree has a typo.',
+    }
+    faction = joined['roster'][1]['faction']
+    assert faction in expected, 'The talk fixture needs a human Marquise or Eyrie in seat two.'
     stop = Event()
 
     def heartbeat():
         cursor = joined['next']
         while not stop.wait(2):
-            cursor = guest('poll', after=cursor)['next']
+            cursor = request('poll', after=cursor)['next']
 
     # Rendering on the budgeted lab can take longer than the authority's
     # presence window. Poll like a real guest while the host uses the menus.
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(heartbeat)
         try:
-            check_delivery(test, guest, current_chat, visible, choose)
+            check_delivery(test, request, current_chat, visible, choose, expected[faction])
         finally:
             stop.set()
             pending.result()
 
 
-def check_delivery(test, guest, current_chat, visible, choose):
+def check_delivery(test, request, current_chat, visible, choose, expected_reply):
     window = test.window
     greeting = "Can we agree on a truce until spring?"
-    guest('chat', text=greeting)
+    request('chat', text=greeting)
     choose('Match', 'match', 'table-with-guest')
     choose('Talk 2', 'talk', 'public-replies')
     choose('Mute player', 'talk', 'muted-player')
     assert 'Unmute player' in window.state()['matchControls']
-    guest('chat', text='This message is muted.')
+    before = request('poll', after=0)['chat']['Messages']
+    test.log.wait('hide earlier guest messages', lambda: current_chat()['messageCount'] == sum(
+        item['Seat'] != 2 for item in before), timeout=30)
+    # The account stays muted across a rejoin. When unmuted, a legacy name
+    # should show the player's current seat, even if the key says otherwise.
+    placeholder = 'passandplay.defaultplayer6.name'
+    request('join', name=placeholder)
+    muted = 'This message is muted.'
+    request('chat', text=muted)
+    # Require a subsequent, unmuted message. Otherwise the previous empty
+    # view could pass before the client received the guest's new message.
+    request('chat', seat=1, text='I can still hear the rest of the table.')
+    messages = request('poll', after=0)['chat']['Messages']
+    assert messages[-2]['Text'] == muted and messages[-2]['Name'] == placeholder
     test.log.wait('filter guest locally', lambda: current_chat()['messageCount'] == sum(
-        item['Seat'] != 2 for item in guest('poll', after=0)['chat']['Messages']), timeout=30)
+        item['Seat'] != 2 for item in messages), timeout=30)
     choose('Unmute player', 'talk', 'restored-player')
-    test.log.wait('restore guest chat', lambda: current_chat()['messageCount'] == len(
-        guest('poll', after=0)['chat']['Messages']), timeout=30)
+    test.log.wait('restore guest chat', lambda: current_chat()['messageCount'] == len(messages), timeout=30)
     window.click_menu('Send line 4')
     test.wait('playing')
 
     def last_reply():
-        messages = guest('poll', after=0)['chat']['Messages']
-        sent = [message for message in messages if message['Seat'] == 1 and 'typo' in message['Text']]
+        sent = [message for message in request('poll', after=0)['chat']['Messages']
+                if message['Id'] > messages[-1]['Id']]
         if not sent:
             return None
-        assert len(sent) == 1 and sent[0]['Text'] == 'Eyrie Dynasties, your decree has a typo.'
-        assert messages[-2]['Text'] == 'This message is muted.'
-        return sent[0]['Text']
+        assert len(sent) == 1 and sent[0]['Seat'] == 1 and sent[0]['Text'] == expected_reply
+        return sent[0]
 
-    reply = test.log.wait('one public, addressed reply', last_reply, timeout=30)
+    delivered = test.log.wait('one public, addressed reply', last_reply, timeout=30)
+    reply = delivered['Text']
     test.log.wait('render acknowledged reply', lambda: not current_chat()['panelCollapsed'] and visible(reply), timeout=30)
     test.measure('talk-delivered')
     chat = current_chat()
     viewport = chat['viewportBounds']
-    rendered = [entry for entry in chat['rendered'] if entry['text'] in (greeting, reply)]
+    rendered = [entry for entry in chat['rendered'] if entry['text'] in (greeting, muted, reply)]
     atomic_json(test.directory / 'talk-lines.json', {
         'viewport': viewport,
         'lines': [{key: value for key, value in entry.items() if key not in ('name', 'text')} for entry in rendered]
     })
-    assert len(rendered) == 2 and rendered[0]['name'] != rendered[1]['name']
+    names = {entry['text']: entry['name'] for entry in rendered}
+    assert len(rendered) == 3 and names[greeting] == LONG_NAME and names[muted] == 'Player 2'
+    assert visible(muted) and visible(greeting)
     for entry in rendered:
         assert entry['nameSize'] >= 21 and entry['nameRichText'] is False and not entry['truncated']
         sender, stamp, body = (entry[key] for key in ('nameGlyphBounds', 'timeGlyphBounds', 'textGlyphBounds'))
@@ -102,10 +124,12 @@ def check_delivery(test, guest, current_chat, visible, choose):
     window.command('hud')
     atomic_json(test.directory / 'talk-geometry.json', json.loads((window.output / 'hud.json').read_text()))
     choose('Match', 'match', 'table-after-reply')
+    choose('Talk 2', 'talk', 'rejoined-player')
+    choose('Back to table', 'match', 'back-from-guest')
     choose('Talk 1', 'talk', 'quick-replies')
     assert 'Mute player' not in window.state()['matchControls']
     choose('Back to table', 'match', 'no-send-on-back')
-    assert guest('poll', after=0)['chat']['Messages'][-1]['Text'] == reply
+    assert request('poll', after=0)['chat']['Messages'][-1]['Id'] == delivered['Id']
     print('Public reply, local mute, unmute and back without sending passed.', flush=True)
 
 

@@ -1,6 +1,6 @@
 # Root Six Player 0.8.0 local playtest
 
-December 13, 2026. Root 2.1.5, Steam build 22238765. These are local results on Linux with Proton. The release files remain local.
+December 13, 2026. Root 2.1.5, Steam build 22238765. These are local results on Linux with Proton. The hashes below identify the local builds. To verify a download, use `SHA256SUMS` from the [GitHub release](https://github.com/AugusDogus/root/releases/tag/v0.8.0).
 
 ## Packaged build
 

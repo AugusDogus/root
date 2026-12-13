@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Play through private menus on an isolated display, with screenshots and hit tests."""
+import argparse
+from contextlib import ExitStack
+from itertools import combinations
+import os
+import tempfile
+import time
+
+from native_launcher_test import PROJECT, online_session
+from native_window import NativeWindow
+from test_budget import require_test_budget
+from test_diagnostics import Diagnostics, atomic_json
+
+
+SIZES = [(1280, 800), (1280, 720), (1024, 768), (1920, 810), (1920, 1080)]
+
+
+def layout_errors(state):
+    problems = []
+    for index, label in enumerate(state.get('menuLabels') or []):
+        if label['isTextOverflowing'] or label['isTextTruncated']:
+            problems.append(f'label {index + 1} is clipped')
+        bounds = label['bounds']
+        if (bounds['left'] < -1 or bounds['right'] > state['width'] + 1 or
+                bounds['bottom'] < -1 or bounds['top'] > state['height'] + 1):
+            problems.append(f'label {index + 1} extends outside window')
+    buttons = state.get('menuButtons') or []
+    for index, button in enumerate(buttons):
+        box = button['bounds']
+        if not box['inside']:
+            problems.append(f'button {index + 1} extends outside window')
+        if box['enabled'] and not box['reachable']:
+            problems.append(f'button {index + 1} is obstructed')
+    for (i, first), (j, second) in combinations(enumerate(buttons), 2):
+        a, b = first['bounds'], second['bounds']
+        if all(2 * abs(a[axis] - b[axis]) < a[size] + b[size] - 1 for axis, size in [('x', 'width'), ('y', 'height')]):
+            problems.append(f'buttons {i + 1} and {j + 1} overlap')
+    return problems
+
+
+class Playtest:
+    def __init__(self, session):
+        self.session = session
+        self.log = Diagnostics.from_environment()
+        self.directory = self.log.directory
+        self.client = session.lab / 'client'
+        self.records = []
+        session.start()
+        self.wait('home', 240)
+        session.assert_launcher_exited()
+        self.window = NativeWindow(session.lab)
+        self.window.command('theme')
+
+    def wait(self, screen, timeout=30):
+        path = self.client / 'native-menu-interactive'
+
+        def ready():
+            if self.session.status()['error']:
+                raise RuntimeError('Private session failed. Check the isolated client log.')
+            return path.exists() and path.read_text() == screen
+
+        self.log.wait(f'interactive {screen}', ready, timeout=timeout)
+
+    def measure(self, name):
+        state = self.window.command('capture')
+        width, height = state['width'], state['height']
+        self.window.pointer(width // 2, 8)
+        start = time.monotonic()
+        frame = state['frame']
+        state = self.log.wait('settle ' + name, lambda: self.settled(frame, width, height), timeout=30)
+        elapsed = time.monotonic() - start
+        self.window.capture(self.directory / (name + '.png'))
+        # Keep screenshots private. Reports contain no button titles, account IDs or chat.
+        record = dict(name=name, width=width, height=height, frames=state['frame'] - frame,
+                      elapsed=round(elapsed, 3), errors=layout_errors(state),
+                      labels=state.get('menuLabels'),
+                      controls=[{key: value for key, value in button['bounds'].items() if key != 'topHit'}
+                                for button in state['menuButtons']])
+        self.records.append(record)
+        atomic_json(self.directory / 'layout.json', self.records)
+        return record
+
+    def settled(self, frame, width, height):
+        state = self.window.state()
+        if state['frame'] >= frame + 4 and state['width'] == width and state['height'] == height:
+            return state
+        return None
+
+    def resize(self, width, height):
+        if (self.window.state()['width'], self.window.state()['height']) == (width, height):
+            return
+        before = self.window.command('resize', width=width, height=height)
+        self.log.wait(f'resize {width}x{height}', lambda: self.settled(before['frame'], width, height), timeout=45)
+
+    def menus(self):
+        for width, height in SIZES:
+            self.resize(width, height)
+            size = f'{width}x{height}'
+            home = self.measure('home-' + size)
+            assert len(home['controls']) >= 4, 'Home actions missing'
+            if home['errors']:
+                continue
+            for button, screen in [('Join friends', 'join'), ('Resume a game', 'saves')]:
+                self.window.click_menu(button)
+                self.wait(screen)
+                self.measure(screen + '-' + size)
+                self.window.click_menu('Back')
+                self.wait('home')
+    def saves(self):
+        # Force paging without touching existing matches or moving their directory.
+        folder = self.session.lab / 'saves'
+        folder.mkdir(exist_ok=True)
+        with ExitStack() as fixtures:
+            now = time.time()
+            for index in range(6):
+                file = fixtures.enter_context(tempfile.NamedTemporaryFile(dir=folder, suffix='.json'))
+                file.write(b'{"Version":999}' if index < 5 else b'{"Version":')
+                file.flush()
+                os.utime(file.name, (now, now + index))
+            self.window.click_menu('Resume a game')
+            self.wait('saves')
+            self.measure('damaged-saves')
+            for button, screen, name in [
+                    ('Save 1', 'unavailable', 'broken-checkpoint'),
+                    ('Back', 'saves', 'back-to-picker'),
+                    ('Next', 'saves', 'older-checkpoints'),
+                    ('Save 1', 'unavailable', 'different-version'),
+                    ('Back', 'saves', 'preserved-page'),
+                    ('Previous', 'saves', 'latest-checkpoints')]:
+                self.window.click_menu(button)
+                self.wait(screen)
+                self.measure(name)
+                if screen == 'saves':
+                    controls = self.window.state()['matchControls']
+                    assert ('Previous' in controls) == (name in ('older-checkpoints', 'preserved-page')), name
+            self.window.click_menu('Back')
+            self.wait('home')
+            assert self.session.endpoint is None, 'Unavailable save started the rules host'
+            assert self.session.status()['phase'] == 'menu'
+
+    def report(self):
+        errors = [f"{item['name']}: {error}" for item in self.records for error in item['errors']]
+        if errors:
+            raise AssertionError('\n'.join(errors))
+        print(f'{len(self.records)} menu layouts passed. Evidence in {self.directory}.', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('journey', choices=['menus', 'saves'])
+    args = parser.parse_args()
+    require_test_budget()
+    os.umask(0o077)
+    with online_session(PROJECT / '.lab/native-session-probe') as session:
+        playtest = Playtest(session)
+        if args.journey == 'menus':
+            playtest.menus()
+        elif args.journey == 'saves':
+            playtest.saves()
+        playtest.report()
+
+
+if __name__ == '__main__':
+    main()

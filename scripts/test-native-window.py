@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Exercise the isolated game input driver without a running display."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from native_window import NativeWindow, display_environment, menu_target
+from playtest import layout_errors
+
+
+class WindowTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.lab = Path(directory.name)
+        self.proc = self.lab / 'proc'
+        self.proc.mkdir()
+        self.client = self.process(1, 'Root.exe')
+        prefix = self.lab / 'client/compatdata/pfx'
+        (self.client / 'environ').write_bytes(
+            f'ROOT_LAB_MODE=steam-online-test\0WINEPREFIX={prefix}/\0DISPLAY=:104\0XAUTHORITY=/run/pressure-vessel/Xauthority\0'.encode())
+        (self.client / 'root/run/pressure-vessel').mkdir(parents=True)
+        (self.client / 'root/run/pressure-vessel/Xauthority').touch()
+        self.display = self.process(2, 'Xvfb')
+        (self.display / 'cmdline').write_bytes(b'Xvfb\0:104\0-screen\0')
+
+    def process(self, pid, name):
+        path = self.proc / str(pid)
+        path.mkdir()
+        (path / 'cgroup').write_text('0::/limited/root-private-test.service\n')
+        (path / 'comm').write_text(name + '\n')
+        return path
+
+    def test_proton_prefix_and_mount_namespace(self):
+        env = display_environment(self.lab, self.proc)
+        self.assertEqual(env['DISPLAY'], ':104')
+        self.assertEqual(Path(env['XAUTHORITY']), self.client / 'root/run/pressure-vessel/Xauthority')
+        self.assertNotIn('WAYLAND_DISPLAY', env)
+
+    def test_never_use_an_unrelated_display(self):
+        for process in (self.display, self.client):
+            with self.subTest(process=process):
+                group = process / 'cgroup'
+                original = group.read_text()
+                group.write_text('0::/user.slice/other.service\n')
+                with self.assertRaises(RuntimeError):
+                    display_environment(self.lab, self.proc)
+                group.write_text(original)
+        (self.display / 'cmdline').write_bytes(b'Xvfb\0:103\0')
+        with self.assertRaises(RuntimeError):
+            display_environment(self.lab, self.proc)
+
+    def test_never_use_a_player_session(self):
+        path = self.client / 'environ'
+        path.write_bytes(path.read_bytes().replace(b'steam-online-test', b'steam-menu'))
+        with self.assertRaises(RuntimeError):
+            display_environment(self.lab, self.proc)
+
+    def test_click_uses_game_window_coordinates(self):
+        with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \
+                patch('subprocess.check_output', side_effect=['123\n', 'X=360\nY=240\nWIDTH=1280\nHEIGHT=800\n']), \
+                patch('subprocess.run') as run:
+            window = NativeWindow(self.lab)
+            window.click(180, 520)
+            arguments = run.call_args_list[0].args[0]
+            self.assertEqual(arguments[:6], ['xdotool', 'mousemove', '--window', '123', '180', '520'])
+            self.assertIn('mousedown', arguments)
+            self.assertEqual(run.call_args.args[0], ['xdotool', 'mouseup', '1'])
+
+    def test_always_release_if_a_render_fails(self):
+        with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \
+                patch.object(NativeWindow, 'pointer'), patch('subprocess.run') as run:
+            window = NativeWindow(self.lab)
+            with patch.object(window, 'state', side_effect=[{'frame': 12}, RuntimeError('render failed')]):
+                with self.assertRaisesRegex(RuntimeError, 'render failed'):
+                    window.click(20, 30)
+            self.assertEqual(run.call_args.args[0], ['xdotool', 'mouseup', '1'])
+
+    def test_reject_offscreen_and_occluded_buttons(self):
+        bounds = dict(x=123, y=456, inside=True, enabled=True, reachable=True)
+        button = dict(name='Match', bounds=bounds)
+        self.assertEqual(menu_target([button], 'Match'), (123, 456))
+        for field in ('inside', 'enabled', 'reachable'):
+            with self.subTest(field=field):
+                self.assertIsNone(menu_target([dict(button, bounds=dict(bounds, **{field: False}))], 'Match'))
+        self.assertIsNone(menu_target([button], 'Back'))
+        with self.assertRaises(ValueError):
+            menu_target([button, button], 'Match')
+
+    def test_touching_edges_are_not_overlaps(self):
+        first = dict(x=40, y=60, width=80, height=40, inside=True, enabled=True, reachable=True)
+        def problems(x):
+            return layout_errors({'menuButtons': [dict(bounds=first), dict(bounds=dict(first, x=x))]})
+        self.assertEqual(problems(120), [])
+        self.assertEqual(problems(119), ['buttons 1 and 2 overlap'])
+
+    def test_clipped_and_offscreen_text(self):
+        bounds = dict(left=0, right=640, top=400, bottom=100)
+        label = dict(bounds=bounds, isTextOverflowing=False, isTextTruncated=False)
+        def problems(**changes):
+            return layout_errors(dict(menuLabels=[dict(label, **changes)], width=640, height=400))
+        self.assertEqual(problems(), [])
+        self.assertEqual(problems(isTextTruncated=True), ['label 1 is clipped'])
+        self.assertEqual(problems(isTextOverflowing=True), ['label 1 is clipped'])
+        self.assertEqual(problems(bounds=dict(bounds, right=656)), ['label 1 extends outside window'])
+
+
+if __name__ == '__main__':
+    unittest.main()

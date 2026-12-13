@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Native online setup, private waiting room and board, on an owned Xvfb."""
-import importlib.util
 import json
 import os
 import shutil
@@ -15,9 +14,7 @@ from network import exchange
 from test_diagnostics import Diagnostics, atomic_json
 from native_launcher_test import online_session
 
-spec = importlib.util.spec_from_file_location('menu_test', PROJECT / 'scripts/test-native-menu.py')
-menu_test = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(menu_test)
+from native_window import NativeWindow
 
 
 def main():
@@ -36,7 +33,7 @@ def main():
     (output / "owned-content.fixture").write_text("Base, Clockwork, Riverfolk, Underworld, Exiles & Partisans")
     with online_session(lab) as session:
         try:
-            session.perform('play', {})
+            session.start()
             def healthy():
                 for name in ('error.txt', 'blocked-lobby-write.txt'):
                     if (output / name).exists():
@@ -50,25 +47,12 @@ def main():
             session.assert_launcher_exited()
             session.assert_running_game_is_protected()
             assert (output / 'fixture-ownership-active').exists(), 'The test ownership fixture was not installed'
-            env = menu_test.display_environment(lab)
-            def click(x, y):
-                subprocess.run(['xdotool', 'mousemove', str(x), str(y), 'sleep', '.5', 'mousedown', '1', 'sleep', '.5', 'mouseup', '1'], env=env, check=True)
-            def click_client(x, y):
-                # Unity reports coordinates inside its client area. Wine can
-                # place that window below the Xvfb desktop's top edge.
-                windows = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '^Root$'], env=env, text=True).split()
-                assert len(windows) == 1, 'Expected one visible Root window on the isolated display'
-                geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', windows[0]], env=env, text=True)
-                fields = dict(line.split('=', 1) for line in geometry.splitlines() if '=' in line)
-                screen = native_state('communication-state.json')['screen']
-                assert int(fields['WIDTH']) == screen['width'] and int(fields['HEIGHT']) == screen['height'], geometry
-                click(round(x * screen['width'] / 1280 + int(fields['X'])),
-                      round(y * screen['height'] / 800 + int(fields['Y'])))
+            window = NativeWindow(lab)
             def capture(name):
                 frame = native_state('communication-state.json')['renderedFrame']
                 wait(lambda: native_state('communication-state.json').get('renderedFrame', 0) >= frame + 3,
                      30, name='render ' + name)
-                subprocess.run(['import', '-window', 'root', str(PROJECT / 'results' / name)], env=env, check=True, timeout=15)
+                window.capture(PROJECT / 'results' / name)
                 if diagnostics.directory is not None:
                     shutil.copy2(PROJECT / 'results' / name, diagnostics.directory / name)
                     state = output / 'communication-state.json'
@@ -84,7 +68,7 @@ def main():
                 temporary.write_text(value)
                 temporary.replace(output / 'command.txt')
                 wait(lambda: not (output / 'command.txt').exists(), 30)
-            click_client(180, 425)
+            window.click_menu('Host a game')
             wait(lambda: (output / 'view.txt').exists(), name='open six-seat setup')
             if '--navigation-only' in sys.argv:
                 command('reset')
@@ -106,10 +90,10 @@ def main():
             capture('online-private-settings.png')
             command('confirm-settings')
             time.sleep(1)
-            click_client(1090, 765)  # Use the visible native Create Game button.
+            window.click(1090, 765)  # Use the visible native Create Game button.
             if dlc:
                 wait(lambda: (output / 'coop-ready').exists(), 30)
-                click_client(755, 615)  # Confirm Root's Clockwork co-op choice.
+                window.click(755, 615)  # Confirm Root's Clockwork co-op choice.
             print('Native setup created. Waiting for private authority.', flush=True)
             wait(lambda: session.endpoint is not None and (output / 'lobby-view.txt').exists(), name='create private waiting room')
             assert (output / 'lobby-view.txt').read_text().startswith('Slots: 6')
@@ -127,19 +111,19 @@ def main():
                      all(len(figure['models']) == 1 for figure in native_state('scene-state.json')),
                      30, name='six single character models in lobby')
                 capture('online-lobby-before-back.png')
-                click_client(160, 765)
+                window.click(160, 765)
                 wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'home',
                      30, name='lobby Back returns to an interactive menu')
                 assert session.endpoint is None, 'Leaving the lobby must stop its private host'
                 for name in ('view.txt', 'visual.json', 'lobby-view.txt'):
                     (output / name).unlink(missing_ok=True)
-                click_client(180, 425)
+                window.click_menu('Host a game')
                 wait(lambda: native_state('visual.json').get('visibleFigures') == 6,
                      30, name='reopen six-seat setup after leaving lobby')
                 assert native_state('visual.json')['controllers'][4:] == controllers[4:], 'Added seats forgot their AI controllers'
                 command(json.dumps({'controllers': [0, 1, 1, 1, 1, 1], 'factions': [0, 1, 2, 3, 6, 7]}))
                 capture('online-setup-after-back.png')
-                click_client(1090, 765)
+                window.click(1090, 765)
                 wait(lambda: session.endpoint is not None and (output / 'lobby-view.txt').exists(),
                      30, name='create replacement lobby with AI seats')
                 endpoint = session.endpoint
@@ -203,7 +187,7 @@ def main():
                             return button['center']
                     return None
                 center = wait(send_button, 30, name=f'{location} chat send control')
-                click_client(center['x'], center['y'])
+                window.click(center['x'], center['y'])
                 wait(lambda: any(item['Text'] == outgoing and item['Seat'] == 1
                                  for item in request(1, 'poll', after=0)['chat']['Messages']), 30, name=f'{location} outgoing native chat')
                 wait(lambda: rendered(outgoing), 30, name=f'{location} chat delivery')
@@ -224,13 +208,14 @@ def main():
                 return (state.get('local') == [{'filled': False, 'faction': 'FactionData: MarquiseDeCat'}]
                         and state.get('joinVisible') and state.get('joinEnabled') and not state.get('startVisible'))
             wait(can_rejoin, 30)
-            click(1090, 765)  # Join through the native button after leaving.
+            window.click(1090, 765)  # Join through the native button after leaving.
             wait(lambda: request(1, 'poll', after=0)['ok'] and request(0, 'poll', after=0)['canStart'], 30)
             time.sleep(3)
             capture('online-private-lobby.png')
             print('Six-slot native waiting room visible. Starting through native button.', flush=True)
-            click(1090, 765)  # Use the visible native Start Game button.
+            window.click(1090, 765)  # Use the visible native Start Game button.
             wait(lambda: (lab / 'client/native-menu-screen').read_text() == 'playing', name='load native board')
+            window.complete_zoom_tutorial()
             time.sleep(3)
             capture('online-private-board.png')
             check_chat('board')
@@ -290,19 +275,19 @@ def main():
             assert session.status()['saves'], 'Starting the lobby must save the match'
             original_process = session.status()['processId']
             original_save = session.status()['save']
-            click_client(500, 32)
+            window.click_menu('Match', timeout=120)
             wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'match', seconds=30, name='open match controls')
-            click_client(1000, 625)
+            window.click_menu('Return to menu')
             wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'confirm', seconds=30, name='confirm return to menu')
-            click_client(850, 550)
+            window.click_menu('Confirm')
             wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'home' and session.status()['phase'] == 'menu', name='return without launcher')
             assert session.status()['processId'] == original_process, 'Return to menu restarted Root'
             assert not (lab / 'host/results/server/endpoint.json').exists(), 'Previous host is still alive'
             assert (lab / 'saves' / original_save).is_file(), 'Return to menu lost the saved match'
             capture('native-mod-owned-home.png')
-            click_client(180, 580)
+            window.click_menu('Resume a game')
             wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'saves', seconds=30, name='open saved matches')
-            click_client(620, 220)
+            window.click_menu('Save 1')
             wait(lambda: session.status()['phase'] == 'hosting', name='resume without launcher')
             wait(lambda: (lab / 'client/native-menu-screen').read_text() == 'playing', name='resume native board')
             assert session.status()['processId'] == original_process, 'Resume restarted Root'

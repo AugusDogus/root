@@ -1,47 +1,18 @@
 #!/usr/bin/env python3
 """Check code-audited six-player UI paths in one muted isolated game."""
 import argparse
-from contextlib import contextmanager
-import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
-import shutil
-import tempfile
 import time
 
-from native_launcher_test import PROJECT, online_session
+from native_launcher_test import PROJECT, fixture_save, online_session
 from test_diagnostics import Diagnostics, atomic_json
 sys.path.insert(0, str(PROJECT / 'launcher'))
 from test_budget import require_test_budget
 
-spec = importlib.util.spec_from_file_location('menu_test', PROJECT / 'scripts/test-native-menu.py')
-menu_test = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(menu_test)
-
-
-@contextmanager
-def fixture_save(lab, source, untimed=False):
-    if source is None:
-        yield
-        return
-    target = None
-    try:
-        with source.open('rb') as checkpoint, tempfile.NamedTemporaryFile(prefix='zz_ui_audit_', suffix='.json', dir=lab / 'saves', delete=False) as output:
-            target = Path(output.name)
-            shutil.copyfileobj(checkpoint, output)
-        if untimed:
-            # A historical reproduction must not time out while its board loads.
-            document = json.loads(target.read_text())
-            document['Timers'] = []
-            document['Initialization']['options']['Timers'] = '0'
-            target.write_text(json.dumps(document))
-        yield
-    finally:
-        if target is not None:
-            target.unlink(missing_ok=True)
+from native_window import NativeWindow
 
 
 def main():
@@ -66,7 +37,7 @@ def main():
     evidence = []
     with fixture_save(lab, args.fixture, untimed=args.explore_item or args.reported_ui), online_session(lab) as session:
         launched_at = time.time()
-        session.perform('play', {})
+        session.start()
 
         def state():
             path = output / 'ui-audit-state.json'
@@ -103,15 +74,8 @@ def main():
             return path.exists() and path.read_text() == name
 
         wait('native home', lambda: screen('home'))
-        env = menu_test.display_environment(lab)
-
-        def click(x, y):
-            windows = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '^Root$'], env=env, text=True).split()
-            assert len(windows) == 1
-            geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', windows[0]], env=env, text=True)
-            fields = dict(line.split('=', 1) for line in geometry.splitlines() if '=' in line)
-            subprocess.run(['xdotool', 'mousemove', str(round(x + int(fields['X']))), str(round(y + int(fields['Y']))),
-                            'sleep', '.3', 'mousedown', '1', 'sleep', '.5', 'mouseup', '1'], env=env, check=True)
+        window = NativeWindow(lab)
+        click = window.click
 
         def command(op, **fields):
             sequence = state().get('sequence', 0)
@@ -119,14 +83,12 @@ def main():
             wait(op, lambda: state().get('sequence', 0) > sequence, 30)
 
         def capture(name, width, height):
-            windows = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '^Root$'], env=env, text=True).split()
-            assert len(windows) == 1
             # Native hover cards can outlive a dialog transition. Park over the
             # top-center background before judging the next dialog's appearance.
-            subprocess.run(['xdotool', 'mousemove', '--window', windows[0], str(width // 2), '80'], env=env, check=True)
+            window.pointer(width // 2, 80)
             frame = state()['frame']
             wait('render ' + name, lambda: state()['frame'] >= frame + 3, 60)
-            subprocess.run(['import', '-window', windows[0], str(diagnostics.directory / (name + '.png'))], env=env, check=True)
+            window.capture(diagnostics.directory / (name + '.png'))
             actual = state()
             atomic_json(diagnostics.directory / (name + '.json'), actual)
             assert (actual['width'], actual['height']) == (width, height), (
@@ -141,7 +103,7 @@ def main():
             return len(buttons) == 1 and all(not button['active'] for button in buttons)
 
         # Exercise the normal private setup entry, not a test-only content hook.
-        click(180, 415)
+        window.click_menu('Host a game')
         wait('private setup', lambda: (output / 'view.txt').exists())
         command('capture')
         products = state()['playtestProducts']
@@ -149,9 +111,9 @@ def main():
         assert not (output / 'fixture-ownership-active').exists(), 'Demo must work without the old ownership fixture'
         (output / 'command.txt').write_text('back')
         wait('back from setup', lambda: screen('home'))
-        click(180, 580)
+        window.click_menu('Resume a game')
         wait('saved matches', lambda: screen('saves'))
-        click(620, 220)
+        window.click_menu('Save 1')
         wait('resumed board', lambda: (lab / 'client/native-menu-screen').read_text() == 'playing' and
              any(panel['count'] == 6 for panel in state().get('panels', [])))
         session.assert_launcher_exited()

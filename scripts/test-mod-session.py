@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Exercise mod-owned resume, return, and quit with the launcher already exited."""
-import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 
 from native_launcher_test import PROJECT, online_session
@@ -12,9 +10,7 @@ sys.path.insert(0, str(PROJECT / 'launcher'))
 from test_budget import require_test_budget
 from test_diagnostics import Diagnostics
 
-spec = importlib.util.spec_from_file_location('menu_test', PROJECT / 'scripts/test-native-menu.py')
-menu_test = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(menu_test)
+from native_window import NativeWindow
 
 
 def main():
@@ -22,11 +18,12 @@ def main():
     os.umask(0o077)
     diagnostics = Diagnostics.from_environment()
     lab = PROJECT / '.lab/native-session-probe'
-    saves = sorted((lab / 'saves').glob('*.json'), reverse=True)
+    saves = sorted((file for file in (lab / 'saves').glob('*.json') if not file.is_symlink()),
+                   key=lambda file: (file.stat().st_mtime_ns, file.name), reverse=True)
     assert saves, 'Run the native online lobby test to create a saved-match fixture first'
     expected_save = saves[0].name
     with online_session(lab) as session:
-        session.perform('play', {})
+        session.start()
 
         def wait(name, predicate, seconds=240):
             def check():
@@ -44,34 +41,24 @@ def main():
         session.assert_launcher_exited()
         session.assert_running_game_is_protected()
         original_process = session.status()['processId']
-        env = menu_test.display_environment(lab)
-
-        def click(x, y):
-            windows = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '^Root$'], env=env, text=True).split()
-            assert len(windows) == 1
-            geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', windows[0]], env=env, text=True)
-            fields = dict(line.split('=', 1) for line in geometry.splitlines() if '=' in line)
-            target_x = round(x * int(fields['WIDTH']) / 1280 + int(fields['X']))
-            target_y = round(y * int(fields['HEIGHT']) / 800 + int(fields['Y']))
-            subprocess.run(['xdotool', 'mousemove', str(target_x), str(target_y), 'sleep', '.5',
-                            'mousedown', '1', 'sleep', '1', 'mouseup', '1'], env=env, check=True)
-
+        window = NativeWindow(lab)
         for attempt in (1, 2):
-            click(180, 580)
+            window.click_menu('Resume a game')
             wait(f'open saved matches {attempt}', lambda: screen('saves'))
-            click(620, 220)
+            window.click_menu('Save 1')
             wait(f'mod resumes host {attempt}', lambda: session.status()['phase'] == 'hosting')
+            window.complete_zoom_tutorial()
             wait(f'interactive resumed board {attempt}', lambda: screen('playing'))
             assert session.status()['processId'] == original_process
             assert session.status()['save'] == expected_save
             session.assert_launcher_exited()
-            subprocess.run(['import', '-window', 'root', str(diagnostics.directory / f'resumed-{attempt}.png')], env=env, check=True)
+            window.capture(diagnostics.directory / f'resumed-{attempt}.png')
             if attempt == 1:
-                click(500, 32)
+                window.click_menu('Match')
                 wait('interactive match controls', lambda: screen('match'))
-                click(1000, 625)
+                window.click_menu('Return to menu')
                 wait('interactive return confirmation', lambda: screen('confirm'))
-                click(850, 550)
+                window.click_menu('Confirm')
                 wait('interactive home in same process', lambda: screen('home'))
                 assert session.status()['phase'] == 'menu'
                 assert session.status()['processId'] == original_process

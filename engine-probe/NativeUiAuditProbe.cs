@@ -37,7 +37,7 @@ internal static class NativeUiAuditProbe
             {
                 using var document = JsonDocument.Parse(File.ReadAllText(command));
                 File.Delete(command);
-                Execute(document.RootElement);
+                Execute(document.RootElement, output);
                 error = null;
             }
             catch (Exception exception) { error = exception.ToString(); }
@@ -47,15 +47,21 @@ internal static class NativeUiAuditProbe
         var selector = Object.FindObjectOfType<SelectAPlayerPromptBehaviour>();
         var prices = Object.FindObjectOfType<Lib.src.match.prompt.behaviours.RiverfolkSetPricesPromptBehaviour>();
         var items = Object.FindObjectOfType<tuber.client.match.prompt.behaviours.VagabondItemSelectPromptBehaviour>();
+        var menu = GameObject.Find("Root Six Player Menu");
+        var buttons = menu?.GetComponentsInChildren<Button>().ToArray() ?? Array.Empty<Button>();
         var snapshot = new
         {
             sequence, error, frame = Time.renderedFrameCount, width = Screen.width, height = Screen.height,
             platform = dwd.core.platformdependent.PlatformUtil.CurrentPlatformAsString,
+            zoomTutorial = Object.FindObjectOfType<tuber.client.match.tutorial.TutorialEffects>()?.ShowingStrategicViewPrompt() == true,
             toolbar = Toolbar(),
-            matchControls = GameObject.Find("Root Six Player Menu")?.GetComponentsInChildren<Button>()
-                .Select(button => button.name).ToArray(),
-            menuButtons = GameObject.Find("Root Six Player Menu")?.GetComponentsInChildren<Button>()
-                .Select(button => new { button.name, bounds = Button(button) }).ToArray(),
+            matchControls = buttons.Select(button => button.name).ToArray(),
+            menuButtons = buttons.Select(button => new { button.name, bounds = Button(button) }).ToArray(),
+            menuLabels = menu?.GetComponentsInChildren<TMPro.TMP_Text>().Select(label => new
+            {
+                label.fontSize, label.isTextOverflowing, label.isTextTruncated, label.textInfo.lineCount,
+                bounds = Rectangle(label.rectTransform)
+            }).ToArray(),
             settingsOpen = Object.FindObjectOfType<SettingsPromptBehaviour>() != null,
             satchels = Object.FindObjectsOfType<tuber.client.match.voodoo.VagabondSatchelLayout>()
                 .Select(item => new { item.name, active = item.gameObject.activeInHierarchy,
@@ -79,8 +85,7 @@ internal static class NativeUiAuditProbe
                     .Select(row => row.Select(toggle => new { toggle.isOn, control = Button(toggle) }).ToArray()).ToArray()
             },
             pricesResolved = priceSelection?.Resolved ?? false,
-            diagnosticsButton = Button(GameObject.Find("Root Six Player Menu")?.GetComponentsInChildren<Button>()
-                .FirstOrDefault(button => button.name == "Copy diagnostics")),
+            diagnosticsButton = Button(buttons.FirstOrDefault(button => button.name == "Copy diagnostics")),
             playtestProducts = PrivatePlaytestContent.Products.Select(product => new
             {
                 product = product.ToString(),
@@ -112,10 +117,22 @@ internal static class NativeUiAuditProbe
         File.Move(path + ".tmp", path, true);
     }
 
-    private static void Execute(JsonElement command)
+    private static void Execute(JsonElement command, string output)
     {
         switch (command.GetProperty("op").GetString())
         {
+            case "theme":
+                // Only names and measurements, never texture or font data.
+                var theme = new
+                {
+                    fonts = Resources.FindObjectsOfTypeAll<TMPro.TMP_FontAsset>().Select(font => font.name).Distinct().ToArray(),
+                    sprites = Resources.FindObjectsOfTypeAll<Sprite>().Select(sprite => new
+                    {
+                        sprite.name, sprite.rect.width, sprite.rect.height, border = sprite.border.ToString()
+                    }).ToArray()
+                };
+                File.WriteAllText(Path.Combine(output, "ui-theme.json"), JsonSerializer.Serialize(theme, JsonOptions));
+                break;
             case "show-satchels":
                 foreach (var toggle in Object.FindObjectsOfType<tuber.client.match.ui.VagabondSatchelToggle>())
                     toggle.Event_ToggleShown(true);

@@ -63,9 +63,11 @@ jobs:
         if: runner.os == 'Linux'
         with:
           dotnet-version: '10.0.x'
-      - name: Test multiplayer protocol
+      - name: Test multiplayer protocol and isolated input driver
         if: runner.os == 'Linux'
-        run: dotnet run --project tools/steam-protocol-tests -p:UseSharedCompilation=false
+        run: |
+          python scripts/test-native-window.py
+          dotnet run --project tools/steam-protocol-tests -p:UseSharedCompilation=false
 
   build:
     name: Build player packages

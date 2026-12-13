@@ -2,11 +2,15 @@
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import time
 
 from appimage_package import appimage_name
 from launcher_release import VERSION
+from native_window import NativeWindow
+from test_budget import require_test_budget
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -21,15 +25,36 @@ class NativeLauncherSession:
         self.launcher = None
         self.log = None
 
-    def perform(self, action, _):
-        if action != 'play':
-            raise ValueError('Native UI driver only starts the normal launcher')
-        for name in ('native-menu-ready', 'native-menu-screen', 'native-menu-interactive', 'session-status.json', 'session-command.txt'):
+    def start(self):
+        require_test_budget()
+        if not self.lab.resolve().is_relative_to(PROJECT / '.lab'):
+            raise ValueError('Choose a dedicated test directory under .lab. No game was started.')
+        for name in ('native-menu-ready', 'native-menu-screen', 'native-menu-interactive', 'native-board-settings.json',
+                     'session-status.json', 'session-command.txt'):
             (self.lab / 'client' / name).unlink(missing_ok=True)
+        for name in ('ui-audit-command.json', 'ui-audit-state.json', 'communication-state.json'):
+            (self.lab / 'client/results/online-setup-probe' / name).unlink(missing_ok=True)
         self.log = (self.lab / 'native-launcher-test.log').open('w')
         self.launcher = subprocess.Popen([str(PROJECT / 'dist' / appimage_name(VERSION)), '--appimage-extract-and-run', '--headless',
                                          '--data', str(self.lab), '--test-menu', 'steam-online-test'],
                                         stdout=self.log, stderr=subprocess.STDOUT)
+
+        deadline = time.monotonic() + 240
+        probe = self.lab / 'client/results/online-setup-probe/communication-state.json'
+        screen = self.lab / 'client/native-menu-screen'
+        while time.monotonic() < deadline:
+            state = self.status()
+            if state['error']:
+                raise RuntimeError(state['error'])
+            if screen.exists():
+                return
+            if state['phase'] == 'menu' and probe.exists() and json.loads(probe.read_text())['renderedFrame'] >= 100:
+                # The corner is outside the landing controls even if the cinematic
+                # ends while we identify the dedicated test window.
+                NativeWindow(self.lab).click(20, 20)
+                return
+            time.sleep(.25)
+        raise TimeoutError('Root did not reach the intro. Check native-launcher-test.log.')
 
     @property
     def invitations(self):
@@ -85,6 +110,31 @@ class NativeLauncherSession:
         finally:
             if self.log is not None:
                 self.log.close()
+
+
+@contextmanager
+def fixture_save(lab, source, untimed=False):
+    if source is None:
+        yield None
+        return
+    folder = lab / 'saves'
+    folder.mkdir(exist_ok=True)
+    target = None
+    try:
+        with source.open('rb') as checkpoint, tempfile.NamedTemporaryFile(
+                prefix='ui_audit_', suffix='.json', dir=folder, delete=False) as output:
+            target = Path(output.name)
+            shutil.copyfileobj(checkpoint, output)
+        if untimed:
+            # A historical reproduction must not time out while its board loads.
+            document = json.loads(target.read_text())
+            document['Timers'] = []
+            document['Initialization']['options']['Timers'] = '0'
+            target.write_text(json.dumps(document))
+        yield target
+    finally:
+        if target is not None:
+            target.unlink(missing_ok=True)
 
 
 @contextmanager

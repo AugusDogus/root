@@ -147,6 +147,7 @@ internal sealed class PrivateClient
         harmony.Patch(AccessTools.Method(typeof(tuber.client.match.prompt.behaviours.SettingsPromptBehaviour), "Event_ResignGame"),
             prefix: new HarmonyMethod(typeof(PrivateClient), nameof(ResignFromSettings)));
         NativeVagabondLayout.Install(harmony);
+        NativePlayerSheet.Install(harmony);
         NativeBoardPanels.Install(harmony);
     }
 

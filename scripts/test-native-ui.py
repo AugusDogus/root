@@ -23,6 +23,48 @@ def hud_button(hud, name, parent):
     return targets[0]
 
 
+def check_sheet(info, hud):
+    for side in ('previous', 'next'):
+        target = info[side]
+        assert target['reachable'] and target['enabled'] and target['inside'], (side, target)
+        assert min(target['visibleWidth'], target['visibleHeight']) >= 44, (side, target)
+    if info['view'] == 'P_ui_PlayerInformationAlliance(Clone)':
+        rules = [label['bounds'] for label in hud['labels'] if label['parent'] == 'MartialLaw']
+        arrow = info['previous']
+        assert rules and arrow['x'] + arrow['width'] / 2 < min(rule['left'] for rule in rules), (
+            'Previous arrow covers Martial Law', arrow, rules)
+    if info['view'] == 'P_ui_PlayerInformationEyrie(Clone)':
+        rules = [label['bounds'] for label in hud['labels'] if label['parent'] == 'Passive' and label['name'] == 'Description']
+        assert rules and info['leader'] and info['leader']['right'] < min(rule['left'] for rule in rules), (
+            'Leader covers Eyrie abilities', info['leader'], rules)
+
+
+def check_sheet_wrap(window, wait, capture_sheet):
+    # The small letterboxed window is the tightest fit. Cross the boundary
+    # in each direction using the actual arrow positions after the resize.
+    def resize(width, height):
+        window.command('resize', width=width, height=height)
+
+        def resized():
+            frame = window.state()
+            return (frame['width'], frame['height']) == (width, height)
+
+        wait(f'sheet size {width}x{height}', resized, 30)
+
+    def at_page(index):
+        page = window.state()['info']
+        return page and page['index'] == index and page['active'] and page['next']['enabled']
+
+    original = window.state()
+    resize(1024, 768)
+    for side, expected in [('previous', 5), ('next', 0)]:
+        button = window.state()['info'][side]
+        window.click(button['x'], button['y'])
+        wait('wrap ' + side, lambda: at_page(expected), 60)
+        capture_sheet('table-board', 'sheet-small-' + side)
+    resize(original['width'], original['height'])
+
+
 def check_toolbar(hud):
     match = hud_button(hud, 'Match', 'Game area')
     chat = hud_button(hud, 'ShowButton', 'InGameChatPanel')
@@ -125,8 +167,19 @@ def main():
             return hud
 
         def capture_sheet(board, name):
-            window.wait_frame(state()['frame'] + 7)
-            capture(name, state()['width'], state()['height'])
+            # A table row can be above a quest card on the new sheet. Leave
+            # that location before the card's hover delay starts counting.
+            sheet = state()
+            window.pointer(sheet['width'] // 2, 8)
+            window.wait_frame(sheet['frame'] + 7)
+
+            def unobscured():
+                hud = geometry(name)
+                return hud if not hud['cardPreviews'] else None
+
+            hud = wait('unobscured ' + name, unobscured, 45)
+            capture(name, sheet['width'], sheet['height'])
+            check_sheet(state()['info'], hud)
             assert center_changed(diagnostics.directory / (board + '.png'), diagnostics.directory / (name + '.png')), (
                 'Player sheet is active but the captured image still shows the board', name)
 
@@ -169,10 +222,13 @@ def main():
                 capture_sheet('table-board', f'sheet-seat-{seat}')
                 assert state()['info']['index'] == index, (seat, index, state()['info'])
                 assert toolbar_hidden()
+                if index == 0:
+                    check_sheet_wrap(window, wait, capture_sheet)
                 command('info-close')
                 wait('return to board', lambda: state().get('info') is None and toolbar_visible(), 45)
             print('All six native sheets matched their accounts, including the local player.', flush=True)
-            return
+            if not args.history:
+                return
         if args.history:
             window.complete_zoom_tutorial()
             history(window, capture, geometry, hud_button, diagnostics.directory)
@@ -309,9 +365,6 @@ def main():
                     seen.add(current['index'])
                     capture_sheet(f'board-{tag}', f"info-{tag}-page-{current['index']}")
                     assert toolbar_hidden(), state()['toolbar']
-                    # The observed native edge-arrow hitboxes extend slightly beyond
-                    # the screen. Require a usable visible target and a clear raycast.
-                    assert current['next']['visibleWidth'] >= 44 and current['next']['visibleHeight'] >= 44, current
                     button = current['next']
                     click(button['x'], button['y'])
                     wait('next info page', lambda: state()['info']['index'] != current['index'], 60)

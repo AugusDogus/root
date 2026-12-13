@@ -114,6 +114,7 @@ internal static class NativeUiAuditProbe
             }).ToArray(),
             info = info == null ? null : new { count = info.currentPlayerInfoPrefabs.Count, index = info.CurrentIndex, view = info.currentShownPlayerInfo?.name,
                 initialized = info.Initialized, active = info.currentShownPlayerInfo?.activeInHierarchy,
+                leader = Rectangle(NativePlayerSheet.Leader(info.currentShownPlayerInfo)),
                 next = Button(info.rightButton), previous = Button(info.leftButton) },
             selector = selector == null ? null : new
             {

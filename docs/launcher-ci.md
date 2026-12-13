@@ -111,9 +111,18 @@ Wayland desktops. No Root process is needed to show the window.
 The window reads Root's logo and forest illustration from Steam's artwork
 cache. The original Baskerville font is read from the supported game's
 `resources.assets`, using a pinned byte range and SHA-256 check. Missing artwork
-or a changed font uses a plain background and bundled Go font. Updates to the
-supported game build should recheck that font range. Extracted game assets are
-never committed or bundled.
+and a changed font fall back independently to a moonlit forest and the bundled
+Go font. The six wooden pieces, sign and paper come from an original scene
+in [tools/launcher-art](../tools/launcher-art). The launcher caches the scene
+and repaints the small moving indicator separately. Updates to the supported
+game build should recheck the font range. Extracted game assets are never bundled.
+
+To render the scene locally with Baku 0.5.1, run
+`python3 scripts/safe-test.py python3 scripts/render-launcher-art.py`.
+Pass `--draft` for an 800 × 320 preview. The full render checks the alpha
+channel and margins at 1600 × 640 and writes `shelf.png` inside the private
+run directory. Inspect it before replacing `launcher-native/artwork/shelf.png`.
+Players and CI use the committed PNG directly.
 
 To test rendering and shutdown without opening Root:
 

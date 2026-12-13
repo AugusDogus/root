@@ -7,6 +7,6 @@ These are unedited captures from local automated tests, not remote multiplayer s
 | --- | --- |
 | `board.png` | Mountain map with six factions, including two Vagabonds. Resumed test checkpoint, 1920 × 1080, September 27, 2026. |
 | `settings.png` | Native private-game settings, 1280 × 800, September 27, 2026. This test simulated expansion ownership. |
-| `launcher.png` | Native Go startup window, 800 × 500, September 29, 2026. Loads artwork from the local Steam cache and the font from Root's installed files. Captured on an isolated Xvfb display without starting Root. |
+| `launcher.png` | Packaged 0.8.0 AppImage, 800 × 500, December 13, 2026. Captured on Xvfb with the original woodland scene and fallback font. When available, the launcher also uses the local Steam artwork and installed game font. |
 
 Root's artwork and interface belong to their respective rights holders.

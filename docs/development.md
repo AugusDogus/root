@@ -10,6 +10,8 @@ This repository contains source and build scripts only. Game files, generated bi
 
 The [Windows and Linux friends’ launcher](../README.md) provides separate modded installations, Host/Join/Resume controls, targeted Steam invitations, and experimental SteamNetworkingSockets P2P. The host runs the rules engine; Steam supplies the peer transport. Steam is the only supported multiplayer transport. The private playtest exposes installed gameplay expansions without account unlocks. Friends have tested multiplayer between separate Steam accounts on Windows and Linux. Those sessions do not establish coverage of every faction interaction or network configuration.
 
+For current results and remaining platform checks, see the [0.8.0 playtest report](playtest-0.8.0.md). The [native playtest studio](../tools/playtest/README.md) drives measured controls on a private display and collects screenshots, layout data and callback profiles.
+
 ## Building the launcher
 
 Build the mod and the two mod-only packages:
@@ -19,11 +21,11 @@ python3 scripts/safe-test.py bash scripts/build-probe.sh
 python3 scripts/safe-test.py python3 scripts/package-launcher.py
 ```
 
-Building the current source produces a per-user Windows NSIS installer and a Linux AppImage. Each contains the native Go launcher, with BepInEx, its .NET runtime, matching Unity base libraries, the mod, and third-party notices embedded. Windows runs **Setup** once, then opens **Root Six Player** from the Start menu; Linux opens **RootSixPlayer-0.7.7-x86_64.AppImage**. The launcher discovers Root in Steam, prepares two isolated copies automatically, generates bindings sequentially, opens Root's native menu, and exits. The mod manages the rules host, saved matches, and returning to the menu within the running game. There is no game selector, browser interface, or dependency download during player setup. Steam and Root must already be installed; Linux also needs Steam's Proton Experimental and Steam Linux Runtime 4.
+Building the current source produces a per-user Windows NSIS installer and a Linux AppImage. Each contains the native Go launcher, with BepInEx, its .NET runtime, matching Unity base libraries, the mod, and third-party notices embedded. Windows runs **Setup** once, then opens **Root Six Player** from the Start menu; Linux opens **RootSixPlayer-0.8.0-x86_64.AppImage**. The launcher discovers Root in Steam, prepares two isolated copies automatically, generates bindings sequentially, opens Root's native menu, and exits. The mod manages the rules host, saved matches, and returning to the menu within the running game. There is no game selector, browser interface, or dependency download during player setup. Steam and Root must already be installed; Linux also needs Steam's Proton Experimental and Steam Linux Runtime 4.
 
 The launcher reuses the existing data folder and compatible saved matches when upgrading from the Python launcher. It refuses to overwrite an unknown modified mod file. Friends open **Join friends** before accepting an invite; Steam opens ordinary Root if the mod is closed. Python launcher modules remain solely as development adapters for older engine probes.
 
-Build requirements are Go 1.23+, .NET 10 for standalone tools, Python for development scripts, the local game/mod build prerequisites below, and optionally MinGW windres for the Windows icon. Dependency archives and their notices are pinned and verified during packaging. Run `Root Six Player --licenses DIRECTORY` to extract embedded third-party notices and LGPL source archives. No Root game files or generated bindings are bundled.
+Build requirements are Go 1.23+, .NET 10 for standalone tools, Python for development scripts, NSIS, 7-Zip, the local game/mod build prerequisites below, and optionally MinGW windres for the Windows icon. For an unpacked NSIS installation, put `env MAKENSIS=/path/to/usr/bin/makensis NSISDIR=/path/to/usr/share/nsis` after `scripts/safe-test.py` in the packaging command. Dependency archives and their notices are pinned and verified during packaging. Run `Root Six Player --licenses DIRECTORY` to extract embedded third-party notices and LGPL source archives. No Root game files or generated bindings are bundled.
 
 The native menu is captured in `results/native-menu-home.png`. The mod launches its separate rules host directly and stops it when leaving the table or closing Root. The host also watches its owning game process, so a crashed client cannot leave an orphaned match advancing. There is no launcher HTTP API or persistent launcher process.
 
@@ -41,6 +43,11 @@ python3 scripts/safe-test.py .lab/sdk/dotnet run --project tools/steam-protocol-
 python3 scripts/safe-test.py python3 scripts/test-test-budget.py
 python3 scripts/safe-test.py python3 scripts/test-test-diagnostics.py
 python3 scripts/safe-test.py python3 scripts/test-runner-isolation.py
+python3 scripts/safe-test.py python3 scripts/test-selections.py
+python3 scripts/safe-test.py python3 scripts/test-recovery.py
+python3 scripts/safe-test.py python3 scripts/test-gameplay.py --cancel-movement
+python3 scripts/safe-test.py python3 scripts/test-gameplay.py --alliance-actions
+python3 scripts/safe-test.py python3 scripts/test-gameplay.py --restart-at 250
 python3 scripts/safe-test.py python3 scripts/test-native-communications.py --chat
 python3 scripts/safe-test.py python3 scripts/test-native-communications.py
 python3 scripts/safe-test.py python3 scripts/test-online-authority.py --model
@@ -64,11 +71,11 @@ The native DLC menu test uses its own `.lab/friends-launcher-test` copies and pr
 
 ## Match controls and updates
 
-The **Match** button shows seat presence and readiness. Ready indicators are informational; they do not pause turns. Hosts can explicitly reassign disconnected seats, which invalidates the old invitation. A pending move must finish before reassignment. Steam guests recover from temporary connection loss without repeating moves.
+The player icon beside chat opens **Match**. Each row shows a seat's connection or controller, faction and public progress. Click a row to open that player's faction sheet. **Table talk** and **Banter** post public messages. Muting filters the local view for this session and leaves the saved history intact. Hosts can reassign disconnected seats, which invalidates the old invitation. A pending move must finish before reassignment. Steam guests recover from temporary connection loss without repeating moves.
 
 **Resign** hands the faction to Root's native AI and lets the player watch. Resignation survives checkpoint recovery. **Return to menu** closes the current game session and opens the launcher menu again. For hosts, this disconnects guests and keeps the saved match. The completion screen identifies the winner and lets players inspect the final board or return to the menu.
 
-Close the game before updating, then open the new launcher. It replaces only recognized mod files, rolls back failed updates, and preserves saves and the Steam installation. Everyone must use the same release. Source version 0.7.7 uses invitation protocol 6 and writes version 4 saves, including chat history and timer deadlines. It reads version 1, 2, and 3 saves; earlier releases cannot load newly written saves. **Get updates** opens the repository's releases page.
+Close the game before updating, then open the new launcher. It replaces only recognized mod files, rolls back failed updates, and preserves saves and the Steam installation. Everyone should use the same release. Source version 0.8.0 uses invitation protocol 6 and writes version 4 saves, including chat history and timer deadlines. It can also read version 1, 2 and 3 saves. **Get updates** opens the repository's releases page.
 
 GitHub Actions runs checks on pushes to `main` and pull requests. Manual runs and matching version tags build Windows and Linux player packages. Version tags automatically publish the latest release after all checks, including Windows installation and update tests, pass. See [launcher CI setup](launcher-ci.md) for the one-time Steam login setup. CI downloads Root and generates its build references automatically. Release assets are the Windows Setup executable, Linux AppImage, and checksums. Use the tag workflow for published releases. The older `scripts/release-launcher.py` helper creates draft prereleases from local packages and does not run the hosted checks.
 

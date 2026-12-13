@@ -165,6 +165,9 @@ public sealed class NativeOnlineSetupProbe : MonoBehaviour
                 {
                     joinVisible = waiting.joinButton.gameObject.activeInHierarchy,
                     startVisible = waiting.startEarlyButton.gameObject.activeInHierarchy,
+                    startEnabled = waiting.startEarlyButton.interactable,
+                    backVisible = waiting.backButton.gameObject.activeInHierarchy,
+                    leaveAction = waiting.leaveButton.GetComponentInChildren<TMPro.TMP_Text>(true)?.text,
                     joinEnabled = waiting.joinButton.interactable,
                     local = Enumerable.Range(0, waiting.Prompt.PlayerSlots.Count).Select(index => waiting.Prompt.PlayerSlots[index])
                         .Where(slot => slot.GetOne<lib.src.data.PendingGamePlayerAccountData>().PlayerAccountID?.ToString() == boardgames.utils.AccountUtils.GetLoggedInID()?.ToString())

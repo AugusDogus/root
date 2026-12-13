@@ -111,18 +111,25 @@ def main():
                      all(len(figure['models']) == 1 for figure in native_state('scene-state.json')),
                      30, name='six single character models in lobby')
                 capture('online-lobby-before-back.png')
+                assert native_state('lobby-state.json')['startEnabled'] is False
                 window.click(160, 765)
                 wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'home',
                      30, name='lobby Back returns to an interactive menu')
+                capture('online-home-after-back.png')
+                home = window.command('capture')
+                assert not home['waitingRoom'] and not home['setupScene'], 'Home was shown on top of the departing lobby'
                 assert session.endpoint is None, 'Leaving the lobby must stop its private host'
                 for name in ('view.txt', 'visual.json', 'lobby-view.txt'):
                     (output / name).unlink(missing_ok=True)
                 window.click_menu('Host a game')
+                capture('online-setup-transition.png')
                 wait(lambda: native_state('visual.json').get('visibleFigures') == 6,
                      30, name='reopen six-seat setup after leaving lobby')
                 assert native_state('visual.json')['controllers'][4:] == controllers[4:], 'Added seats forgot their AI controllers'
                 command(json.dumps({'controllers': [0, 1, 1, 1, 1, 1], 'factions': [0, 1, 2, 3, 6, 7]}))
                 capture('online-setup-after-back.png')
+                capture('online-setup-settled.png')
+                assert not any(prompt['visible'] for prompt in window.command('capture')['landingPrompts']), 'Landing menu remains visible through setup'
                 window.click(1090, 765)
                 wait(lambda: session.endpoint is not None and (output / 'lobby-view.txt').exists(),
                      30, name='create replacement lobby with AI seats')
@@ -134,13 +141,28 @@ def main():
                     assert response['ok'], response.get('error')
                     return response
                 replacement = wait(replacement_ready, 30, name='host joins replacement lobby')
+                wait(lambda: (lab / 'client/native-menu-screen').read_text() == 'lobby',
+                     30, name='replacement lobby finished loading')
                 assert replacement['setup']['AI'] == [None, 1, 1, 1, 1, 1]
                 assert (output / 'lobby-view.txt').read_text().startswith('Slots: 6')
                 wait(lambda: len(native_state('scene-state.json')) == 6 and
                      all(len(figure['models']) == 1 for figure in native_state('scene-state.json')) and
                      sum('_AI' in model for figure in native_state('scene-state.json') for model in figure['models']) == 5,
                      30, name='six single character models in replacement lobby')
+                wait(lambda: native_state('lobby-state.json').get('backVisible') and
+                     native_state('lobby-state.json').get('startEnabled') and
+                     native_state('lobby-state.json').get('leaveAction') == 'Change faction',
+                     30, name='all-AI guest seats need no further confirmation')
                 capture('online-lobby-after-back.png')
+                assert 'Invite friends' not in window.command('capture')['matchControls'], 'An all-AI guest list cannot take invitations'
+                assert not any(view['active'] for view in native_state('communication-state.json')['chats']), 'Solo lobby opened chat over the player slots'
+                window.click(160, 765)
+                wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'home',
+                     30, name='leave an AI lobby without creating a game')
+                assert session.endpoint is None
+                capture('online-home-after-ai.png')
+                home = window.command('capture')
+                assert not home['waitingRoom'] and not home['setupScene']
                 print('Lobby Back, six-seat setup, and replacement AI lobby passed.', flush=True)
                 return
             guest = request(1, 'join', name='Local friend fixture')

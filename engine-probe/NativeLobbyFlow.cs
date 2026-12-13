@@ -31,10 +31,13 @@ internal sealed class NativeLobbyFlow : IDisposable
     private bool host;
     private bool canStart;
     private bool joined;
+    private bool solo;
     private enum JoinResult { Pending, Joined, Rejected }
     private sealed class JoinAttempt { public JoinResult Result; }
     private JoinAttempt? joining;
     private string? previous;
+    private TMPro.TMP_Text? startLabel;
+    private TMPro.TMP_Text? leaveLabel;
 
     public NativeLobbyFlow(Action<string, Dictionary<string, string>?> send, Action leave, Action<GameObject> attachChat)
     { this.send = send; this.leave = leave; this.attachChat = attachChat; }
@@ -54,6 +57,7 @@ internal sealed class NativeLobbyFlow : IDisposable
             { AccountID = new AccountID(response.GetProperty("account").GetString()), Username = "Private player", Attributes = new() });
         }
         var metadata = JSON.Deserialize<DWDPendingGameMetadata>(json);
+        solo = metadata.MaximumPlayerSessionCount == 1;
         joined = metadata.AlreadyInGame;
         if (joined && joining is { } attempt) attempt.Result = JoinResult.Joined;
         provider ??= Object.FindObjectOfType<TuberLobbyGameProvider>()
@@ -127,8 +131,15 @@ internal sealed class NativeLobbyFlow : IDisposable
     }
     private static void FinishView(WaitingForPlayersPromptBehaviour __instance)
     {
-        if (!Owns(__instance)) return;
-        active?.attachChat(__instance.gameObject);
+        if (!Owns(__instance) || active is not { } flow) return;
+        flow.startLabel = __instance.startEarlyButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+        flow.leaveLabel = __instance.leaveButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+        if (flow.solo)
+        {
+            foreach (var chat in __instance.GetComponentsInChildren<lotus.ChatView>(true))
+                chat.gameObject.SetActive(false);
+        }
+        else flow.attachChat(__instance.gameObject);
     }
     private static bool UsePrivateSession(lib.src.menus.GameLobbySessionProvider __instance, GameID __0,
         ref Il2CppSystem.Collections.IEnumerator __result)
@@ -165,7 +176,11 @@ internal sealed class NativeLobbyFlow : IDisposable
         if (!Owns(__instance) || active is not { } flow) return;
         __instance.startEarlyButton.gameObject.SetActive(flow.host && flow.joined);
         __instance.startEarlyButton.interactable = flow.canStart;
-        foreach (var label in __instance.startEarlyButton.GetComponentsInChildren<TMPro.TMP_Text>(true)) label.text = "Start Game";
+        // The native Leave action just releases the faction in a private
+        // lobby. Keep Back available even with a complete or AI-only roster.
+        if (!__instance.backButton.gameObject.activeSelf) __instance.backButton.gameObject.SetActive(true);
+        if (flow.leaveLabel != null && flow.leaveLabel.text != "Change faction") flow.leaveLabel.text = "Change faction";
+        if (flow.startLabel != null && flow.startLabel.text != "Start Game") flow.startLabel.text = "Start Game";
     }
     private static bool Start(WaitingForPlayersPromptBehaviour __instance)
     {

@@ -53,6 +53,14 @@ internal static class NativeUiAuditProbe
         {
             sequence, error, frame = Time.renderedFrameCount, width = Screen.width, height = Screen.height,
             platform = dwd.core.platformdependent.PlatformUtil.CurrentPlatformAsString,
+            waitingRoom = Object.FindObjectOfType<tuber.client.menus.prompts.WaitingForPlayersPromptBehaviour>() != null,
+            setupScene = Object.FindObjectOfType<tuber.client.menus.prompts.ConfigureGameScenePromptBehaviour>() != null,
+            landingPrompts = Object.FindObjectsOfType<tuber.client.menus.prompts.LandingPromptBehaviour>()
+                .Select(landing => new
+                {
+                    visible = landing.GetComponentsInChildren<Graphic>().Any(graphic => graphic.enabled &&
+                        graphic.canvasRenderer.GetInheritedAlpha() > .01f && !graphic.canvasRenderer.cull)
+                }).ToArray(),
             zoomTutorial = Object.FindObjectOfType<tuber.client.match.tutorial.TutorialEffects>()?.ShowingStrategicViewPrompt() == true,
             toolbar = Toolbar(),
             matchControls = buttons.Select(button => button.name).ToArray(),

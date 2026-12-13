@@ -15,6 +15,8 @@ internal sealed class NativeMenu
     private readonly string lab;
     private readonly Action<string?, MatchSetup, string?> startHost;
     private readonly NativeOnlineSetupFlow setupMenu;
+    private LandingPromptBehaviour? landing;
+    private Graphic[] hiddenLanding = Array.Empty<Graphic>();
     private NativeLobbyFlow? lobby;
     private NativeChat? chat;
     private MatchSetup hostedSetup = new();
@@ -60,19 +62,24 @@ internal sealed class NativeMenu
     private void LobbyToolbar()
     {
         Begin(false, "lobby");
-        if (hosting) View.Button("Invite friends", -325, 10, 240, 44, Seats, right: true);
+        if (hosting && Enumerable.Range(1, 5).Any(hostedSetup.IsHumanSeat))
+            View.Button("Invite friends", -325, 10, 240, 54, Seats, right: true);
     }
     public void ReturnToBoard() => Toolbar();
     public void ShowLanding()
     {
+        // The original landing prompt stays on the menu stack under the
+        // waiting room. Pushing a second one leaves its logo over the next setup.
+        var existing = landing != null;
         Reset();
+        if (existing) return;
         var prompt = new LandingPrompt(Array.Empty<string>());
         dwd.core.commands.CommandExecutor.Get().Execute(new tuber.client.prompt.commands.DisplayTuberPrompt(
             TuberModalScope.Menus, prompt.Cast<dwd.core.ui.prompt.prompts.IPrompt>(), new TuberPromptDisplayData(false, true)));
     }
     public void Reset()
     {
-        Destroy(); Screen = ""; chat = null; lobby = null; matchMenu = null;
+        Destroy(); Screen = ""; landing = null; chat = null; lobby = null; matchMenu = null;
         playing = false; hosting = false; waitingForPlayers = false; failure = null; nextFind = 0;
         reportedInteractive = null;
     }
@@ -97,13 +104,17 @@ internal sealed class NativeMenu
         UpdateToolbarVisibility();
         ReportReadiness(now);
         if (View.Root != null || now < nextFind) return;
-        nextFind = now + 1;
-        var landing = Object.FindObjectOfType<LandingPromptBehaviour>();
+        nextFind = now + .25f;
+        // Dismissing a native lobby starts its close animation. Its header,
+        // hit targets and character scene can remain live for several frames.
+        if (Object.FindObjectOfType<WaitingForPlayersPromptBehaviour>() != null ||
+            Object.FindObjectOfType<ConfigureGameScenePromptBehaviour>() != null) return;
+        landing = Object.FindObjectOfType<LandingPromptBehaviour>();
         if (landing == null) return;
-        var source = landing.navigationButtons.FirstOrDefault(button => button.GetComponentInChildren<TMP_Text>() != null);
+        var source = landing.navigationButtons.FirstOrDefault(button => button.GetComponentInChildren<TMP_Text>(true) != null);
         if (source == null) return;
-        var label = source.GetComponentInChildren<TMP_Text>();
-        var image = source.targetGraphic.TryCast<Image>() ?? source.GetComponentInChildren<Image>();
+        var label = source.GetComponentInChildren<TMP_Text>(true);
+        var image = source.targetGraphic.TryCast<Image>() ?? source.GetComponentInChildren<Image>(true);
         if (image == null || label == null) throw new InvalidOperationException("Root's menu artwork could not be loaded. Close Root and reopen the launcher.");
         View.Mount(image.sprite, label.font);
         foreach (var button in landing.GetComponentsInChildren<Button>(true))
@@ -138,13 +149,33 @@ internal sealed class NativeMenu
         Begin(false, "home");
         View.Art("S_frm_Dialog_Header", 30, 275, 368, 78, new Color(.32f, .31f, .40f));
         View.Text("Six Player", 36, 280, 354, 65, 38, face: Face.Title, color: Cream);
-        View.Button("Host a game", 30, 366, 368, 72, () => { Begin(false, "setup"); setupMenu.Show(); },
+        View.Button("Host a game", 30, 366, 368, 72, ShowSetup,
             Style.Primary, icon: "S_icon_MapLeaf");
         View.Button("Join friends", 30, 449, 368, 72, Waiting, icon: "S_icon_FriendInvInc");
         View.Button("Resume a game", 30, 532, 368, 72, saves.Open, icon: "S_icon_Save");
         View.Button("Quit game", 30, 707, 240, 62, Application.Quit, Style.Quiet);
         View.Button("Get updates", -302, 707, 272, 62, () => Application.OpenURL("https://github.com/AugusDogus/root/releases"),
             Style.Quiet, right: true);
+    }
+
+    private void ShowSetup()
+    {
+        Begin(false, "setup");
+        // Root animates the outgoing menu after the setup UI has appeared.
+        // Suppress only its graphics and leave its prompt lifecycle intact.
+        if (landing != null)
+        {
+            hiddenLanding = landing.GetComponentsInChildren<Graphic>().Where(graphic => graphic.enabled).ToArray();
+            foreach (var graphic in hiddenLanding) graphic.enabled = false;
+        }
+        setupMenu.Show();
+    }
+
+    private void RestoreLanding()
+    {
+        foreach (var graphic in hiddenLanding)
+            if (graphic != null) graphic.enabled = true;
+        hiddenLanding = Array.Empty<Graphic>();
     }
 
     private void Host(string? save, MatchSetup? setup = null, string? initialization = null)
@@ -291,6 +322,7 @@ internal sealed class NativeMenu
 
     internal void Begin(bool dim, string screen)
     {
+        if (screen == "home") RestoreLanding();
         Screen = screen;
         if (Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") != "1")
             File.WriteAllText(Path.Combine(lab, "native-menu-screen"), screen);
@@ -303,5 +335,5 @@ internal sealed class NativeMenu
         View.Panel(heading, width, top, bottom, icon);
     }
 
-    public void Destroy() { chat?.Dispose(); lobby?.Dispose(); View.Destroy(); }
+    public void Destroy() { chat?.Dispose(); lobby?.Dispose(); RestoreLanding(); View.Destroy(); }
 }

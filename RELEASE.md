@@ -1,15 +1,20 @@
-# Root Six Player 0.7.7
+# Root Six Player 0.8.0
 
-- Update the launcher and in-game release links for the repository's new name, `AugusDogus/root`.
+- Use **Lineup** during setup to keep chosen factions, fill open AI seats, and shuffle a balanced table.
+- Choose **Match** to inspect each faction, manage invitations, or send a public table comment. Mute a player locally from their row.
+- Read history and chat above the hand, with separate controls for returning to the board.
+- Find recent saves by map, deck, and turn. An interrupted save leaves the previous complete match in place.
+- See setup and update progress on a new woodland launcher. The six miniature pieces work offline.
+- Reduce repeated network traffic and menu work during play.
 
-Download this release manually if you have an earlier launcher. Earlier versions
-look for updates under the old repository name.
+Players on 0.7.6 or earlier should download this release manually. Those
+versions look for updates under the old repository name.
 
-**Windows:** download and run **RootSixPlayer-0.7.7-Setup.exe**, then open
+**Windows:** download and run **RootSixPlayer-0.8.0-Setup.exe**, then open
 **Root Six Player** from the Start menu. Users of 0.7.5 or earlier need to run
 Setup once. The standalone Windows EXE and ZIP are no longer distributed.
 
-**Linux:** download **RootSixPlayer-0.7.7-x86_64.AppImage**, allow it to run as a
+**Linux:** download **RootSixPlayer-0.8.0-x86_64.AppImage**, allow it to run as a
 program in file properties, and open it. If FUSE is unavailable, run it with
 `--appimage-extract-and-run`.
 

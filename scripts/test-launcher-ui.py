@@ -136,7 +136,7 @@ def main():
             for label, size in [('scaled', (1200, 750)), ('compact', (480, 300)), ('tall', (600, 680)), ('wide', (1280, 640))]:
                 subprocess.run(['xdotool', 'windowsize', window, *map(str, size)], check=True, timeout=5)
                 frame = watch_window(window, output / f'{name}-{label}.png', size)
-            for label, message in [('update', 'Downloading Root Six Player 0.8.0 (65%)'),
+            for label, message in [('update', 'Downloading Root Six Player 0.9.0 (65%)'),
                                    ('long', 'Downloading Root Six Player 4294967295.4294967295.4294967295 (95%)'),
                                    ('offline', 'Update unavailable. Opening the installed version.')]:
                 child.stdin.write(message + '\n')

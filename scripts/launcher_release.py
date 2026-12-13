@@ -22,6 +22,7 @@ def validate_version(project, version, tag=None):
         'launcher-native/metadata.go': f'const Version = "{version}"',
         'scripts/package-native-launcher.py': f"VERSION = '{version}'",
         'engine-probe/Plugin.cs': f'"Root Engine Probe", "{version}")',
+        'engine-probe/SupportDiagnostics.cs': f'version = "{version}"',
         'RELEASE.md': f'# Root Six Player {version}\n',
     }
     for name, declaration in declarations.items():

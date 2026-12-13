@@ -21,15 +21,15 @@ func (transport updateTransport) RoundTrip(request *http.Request) (*http.Respons
 
 func updateFixture(t *testing.T, platform string) (*http.Client, map[string]string, string) {
 	t.Helper()
-	name := "RootSixPlayer-0.8.0-Setup.exe"
+	name := "RootSixPlayer-0.9.0-Setup.exe"
 	payload := []byte("MZ new Windows launcher")
 	if platform == "linux" {
-		name = "RootSixPlayer-0.8.0-x86_64.AppImage"
+		name = "RootSixPlayer-0.9.0-x86_64.AppImage"
 		payload = appImageFixture("new Linux launcher")
 	}
-	base := "https://github.com/" + releaseRepository + "/releases/download/v0.8.0/"
+	base := "https://github.com/" + releaseRepository + "/releases/download/v0.9.0/"
 	sums := prepareDigest(payload) + "  " + name + "\n"
-	release := launcherRelease{Tag: "v0.8.0", Assets: []releaseAsset{
+	release := launcherRelease{Tag: "v0.9.0", Assets: []releaseAsset{
 		{Name: name, URL: base + name, Size: int64(len(payload))},
 		{Name: "SHA256SUMS", URL: base + "SHA256SUMS", Size: int64(len(sums))},
 	}}
@@ -120,7 +120,7 @@ func TestUpdateReportsMeasuredProgressAndRejectsShortFiles(t *testing.T) {
 		last := 0
 		for _, message := range messages[1 : len(messages)-1] {
 			var percent int
-			if _, err := fmt.Sscanf(message, "Downloading Root Six Player 0.8.0 (%d%%)", &percent); err != nil ||
+			if _, err := fmt.Sscanf(message, "Downloading Root Six Player 0.9.0 (%d%%)", &percent); err != nil ||
 				percent <= last || percent >= 100 {
 				t.Fatalf("invalid download progress: %v", messages)
 			}
@@ -130,7 +130,7 @@ func TestUpdateReportsMeasuredProgressAndRejectsShortFiles(t *testing.T) {
 }
 
 func TestCurrentAndOlderReleasesAreNotDownloaded(t *testing.T) {
-	for _, current := range []string{"0.8.0", "0.10.0", "1.0.0"} {
+	for _, current := range []string{"0.9.0", "0.10.0", "1.0.0"} {
 		client, responses, url := updateFixture(t, "windows")
 		delete(responses, url)
 		path, err := fetchLauncherUpdate(context.Background(), client, t.TempDir(), current, "windows", func(string) {})

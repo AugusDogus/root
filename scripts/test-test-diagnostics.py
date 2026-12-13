@@ -148,6 +148,23 @@ class DiagnosticsTests(unittest.TestCase):
                      patch.object(safe_test.subprocess, 'Popen', return_value=process):
                     self.assertEqual(safe_test.main(), 0 if child_finished else 130)
 
+    def test_service_keeps_completion_when_the_log_reader_exits(self):
+        for code in (0, 7):
+            with self.subTest(code=code):
+                run = diagnostics.create_run(self.root / 'runs')
+                process = Mock()
+                process.poll.return_value = code
+                process.returncode = code
+                with patch.dict(safe_test.os.environ, ROOT_TEST_RUN_DIR=str(run)), \
+                     patch.object(safe_test, 'require_test_budget'), \
+                     patch.object(safe_test, 'external_game_running', return_value=False), \
+                     patch.object(safe_test.subprocess, 'Popen', return_value=process):
+                    self.assertEqual(safe_test.supervise(['example']), code)
+                result = json.loads((run / 'report.json').read_text())
+                self.assertEqual(result['status'], 'passed' if code == 0 else 'failed')
+                self.assertEqual(result['exit_code'], code)
+                self.assertEqual(json.loads((run / 'command-exit.json').read_text()), {'exit_code': code})
+
     def test_launch_failure_still_has_report(self):
         with patch.object(safe_test, 'PROJECT', self.root), \
              patch.object(safe_test.sys, 'argv', ['safe-test.py', 'test-program']), \

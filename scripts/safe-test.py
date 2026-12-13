@@ -18,12 +18,22 @@ from test_budget import LIMIT, RESERVE, UNIT, available_memory, external_game_ru
 
 def supervise(command):
     require_test_budget()
+    run = Path(os.environ['ROOT_TEST_RUN_DIR'])
+    started = time.monotonic()
+    exit_code = 1
+    try:
+        exit_code = run_child(command, run)
+        return exit_code
+    finally:
+        # The service can outlive the terminal running systemd-run. The outer
+        # process still records any later cancellation or service failure.
+        finish_run(run, exit_code, time.monotonic() - started)
+
+
+def run_child(command, run):
     if external_game_running():
         raise RuntimeError('Root is running outside the test session. Close it before starting development tests.')
     child = subprocess.Popen(command, cwd=PROJECT, start_new_session=True)
-    def completed(code):
-        atomic_json(Path(os.environ['ROOT_TEST_RUN_DIR']) / 'command-exit.json', {'exit_code': code})
-        return code
     try:
         while child.poll() is None:
             if available_memory() < RESERVE:
@@ -33,10 +43,11 @@ def supervise(command):
                 print('Stopping this test: Root started outside the test session. Your game will keep running.', file=sys.stderr, flush=True)
                 return 1
             try:
-                return completed(child.wait(timeout=1))
+                child.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass
-        return completed(child.returncode)
+        atomic_json(run / 'command-exit.json', {'exit_code': child.returncode})
+        return child.returncode
     finally:
         if child.poll() is None:
             os.killpg(child.pid, signal.SIGTERM)

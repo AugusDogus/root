@@ -88,6 +88,47 @@ func TestFailedDownloadPreservesPreviousInstaller(t *testing.T) {
 	}
 }
 
+func TestUpdateReportsMeasuredProgressAndRejectsShortFiles(t *testing.T) {
+	client, responses, url := updateFixture(t, "windows")
+	var release launcherRelease
+	if err := json.Unmarshal([]byte(responses[releaseAPI]), &release); err != nil {
+		t.Fatal(err)
+	}
+	payload := strings.Repeat("game", 1<<18)
+	responses[url] = payload
+	sums := prepareDigest([]byte(payload)) + "  " + release.Assets[0].Name + "\n"
+	responses[release.Assets[1].URL] = sums
+	for _, extra := range []int64{0, 1} {
+		release.Assets[0].Size = int64(len(payload)) + extra
+		metadata, err := json.Marshal(release)
+		if err != nil {
+			t.Fatal(err)
+		}
+		responses[releaseAPI] = string(metadata)
+		var messages []string
+		path, err := fetchLauncherUpdate(context.Background(), client, t.TempDir(), "0.7.7", "windows",
+			func(message string) { messages = append(messages, message) })
+		if extra != 0 {
+			if err == nil || path != "" || strings.HasPrefix(messages[len(messages)-1], "Installing") {
+				t.Fatal("updater installed a shorter file than advertised")
+			}
+			continue
+		}
+		if err != nil || path == "" || len(messages) < 4 || len(messages) > 21 {
+			t.Fatalf("expected a bounded set of download updates: %v, %v", messages, err)
+		}
+		last := 0
+		for _, message := range messages[1 : len(messages)-1] {
+			var percent int
+			if _, err := fmt.Sscanf(message, "Downloading Root Six Player 0.8.0 (%d%%)", &percent); err != nil ||
+				percent <= last || percent >= 100 {
+				t.Fatalf("invalid download progress: %v", messages)
+			}
+			last = percent
+		}
+	}
+}
+
 func TestCurrentAndOlderReleasesAreNotDownloaded(t *testing.T) {
 	for _, current := range []string{"0.8.0", "0.10.0", "1.0.0"} {
 		client, responses, url := updateFixture(t, "windows")

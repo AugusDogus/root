@@ -18,6 +18,28 @@ type launcherHandoff struct{ executable string }
 
 func (handoff *launcherHandoff) Error() string { return "opening the updated launcher" }
 
+// Count bytes that actually reached the staging file. Limit redraws and log
+// entries to one per five percent even when the network delivers tiny chunks.
+type updateDownload struct {
+	file     io.Writer
+	size     int64
+	written  int64
+	reported int64
+	version  string
+	progress func(string)
+}
+
+func (download *updateDownload) Write(data []byte) (int, error) {
+	n, err := download.file.Write(data)
+	download.written += int64(n)
+	percent := download.written * 100 / download.size
+	if err == nil && percent < 100 && percent >= download.reported+5 {
+		download.reported = percent
+		download.progress(fmt.Sprintf("Downloading Root Six Player %s (%d%%)", download.version, percent))
+	}
+	return n, err
+}
+
 func launcherFileDigest(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -93,10 +115,14 @@ func fetchLauncherUpdate(ctx context.Context, client *http.Client, data, current
 	if err != nil {
 		return "", err
 	}
-	err = downloadUpdate(ctx, client, asset.URL, file, asset.Size)
+	download := &updateDownload{file: file, size: asset.Size, version: version, progress: progress}
+	err = downloadUpdate(ctx, client, asset.URL, download, asset.Size)
 	err = errors.Join(err, file.Close())
 	if err != nil {
 		return "", err
+	}
+	if download.written != asset.Size {
+		return "", fmt.Errorf("launcher download ended after %d of %d bytes", download.written, asset.Size)
 	}
 	digest, err := launcherFileDigest(archive)
 	if err != nil {

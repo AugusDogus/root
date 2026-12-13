@@ -1,6 +1,12 @@
 using System.Buffers.Binary;
 using RootEngineProbe;
 
+if (args is ["--lineup-samples"])
+{
+    LineupSamples.Run();
+    return;
+}
+
 void Check(bool condition, string detail) { if (!condition) throw new Exception(detail); }
 void Reject(Action action, string detail)
 {

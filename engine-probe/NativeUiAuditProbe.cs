@@ -43,6 +43,7 @@ internal static class NativeUiAuditProbe
         var prices = Object.FindObjectOfType<Lib.src.match.prompt.behaviours.RiverfolkSetPricesPromptBehaviour>();
         var items = Object.FindObjectOfType<tuber.client.match.prompt.behaviours.VagabondItemSelectPromptBehaviour>();
         var menu = GameObject.Find("Root Six Player Menu");
+        var waiting = Object.FindObjectOfType<WaitingForPlayersPromptBehaviour>();
         var buttons = menu?.GetComponentsInChildren<Button>().ToArray() ?? Array.Empty<Button>();
         var store = Object.FindObjectOfType<dwd.iap.store.IAPStoreBehaviour>();
         var snapshot = new
@@ -52,7 +53,9 @@ internal static class NativeUiAuditProbe
             simulatedInvitations = HostTable.TestDirectory,
             setup = Setup(),
             lobbyFactions = PrivateClient.Active?.PendingLobby is not null ? PrivateClient.Active.Setup.Factions : null,
-            waitingRoom = Object.FindObjectOfType<tuber.client.menus.prompts.WaitingForPlayersPromptBehaviour>() != null,
+            waitingRoom = waiting != null,
+            startTable = waiting != null && waiting.startEarlyButton.gameObject.activeInHierarchy
+                ? Button(waiting.startEarlyButton) : null,
             setupScene = Object.FindObjectOfType<tuber.client.menus.prompts.ConfigureGameScenePromptBehaviour>() != null,
             landingPrompts = Object.FindObjectsOfType<tuber.client.menus.prompts.LandingPromptBehaviour>()
                 .Select(landing => new

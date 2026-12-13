@@ -67,6 +67,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python scripts/test-native-window.py
+          python scripts/test-studio.py
           dotnet run --project tools/steam-protocol-tests -p:UseSharedCompilation=false
 
   build:

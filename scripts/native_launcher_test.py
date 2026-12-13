@@ -31,7 +31,7 @@ class NativeLauncherSession:
                         if os.environ.get('ROOT_TEST_LAB_CLIENT') == '1' else
                         [str(PROJECT / 'dist' / appimage_name(VERSION)), '--appimage-extract-and-run'])
 
-    def start(self):
+    def start(self, *, fixture_content=False):
         require_test_budget()
         if not self.lab.resolve().is_relative_to(PROJECT / '.lab'):
             raise ValueError('Choose a dedicated test directory under .lab. No game was started.')
@@ -39,13 +39,7 @@ class NativeLauncherSession:
                      'session-status.json', 'session-command.txt'):
             (self.lab / 'client' / name).unlink(missing_ok=True)
         output = self.lab / 'client/results/online-setup-probe'
-        for name in ('ui-audit-command.json', 'ui-audit-state.json', 'communication-state.json',
-                     'communication-command.json', 'observe-communications', 'error.txt',
-                     'blocked-lobby-write.txt', 'blocked-online-flow.txt'):
-            (output / name).unlink(missing_ok=True)
-        if self.communications:
-            output.mkdir(parents=True, exist_ok=True)
-            (output / 'observe-communications').touch()
+        self.prepare_probe(output, fixture_content)
         self.started = time.time()
         self.log = (self.lab / 'native-launcher-test.log').open('w')
         self.launcher = subprocess.Popen([*self.command, '--headless',
@@ -68,6 +62,20 @@ class NativeLauncherSession:
                 return
             time.sleep(.25)
         raise TimeoutError('Root did not reach the intro. Check native-launcher-test.log.')
+
+    def prepare_probe(self, output, fixture_content):
+        # A previous run can be interrupted after it writes a command or
+        # declares test ownership but before the client consumes it.
+        output.mkdir(parents=True, exist_ok=True)
+        for name in ('ui-audit-command.json', 'ui-audit-state.json', 'communication-state.json',
+                     'communication-command.json', 'observe-communications', 'error.txt',
+                     'command.txt', 'lobby-command.txt', 'owned-content.fixture', 'fixture-ownership-active',
+                     'blocked-lobby-write.txt', 'blocked-online-flow.txt'):
+            (output / name).unlink(missing_ok=True)
+        if fixture_content:
+            (output / 'owned-content.fixture').write_text('Base, Clockwork, Riverfolk, Underworld, Exiles & Partisans')
+        if self.communications:
+            (output / 'observe-communications').touch()
 
     @property
     def invitations(self):

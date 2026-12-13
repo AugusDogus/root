@@ -12,7 +12,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'launcher'))
 from network import exchange
 from test_diagnostics import Diagnostics, atomic_json
-from native_launcher_test import online_session
+from native_launcher_test import latest_save, online_session
 
 from native_window import NativeWindow
 from playtest import layout_errors
@@ -72,10 +72,9 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     for name in ('error.txt', 'view.txt', 'command.txt', 'blocked-lobby-write.txt', 'lobby-view.txt', 'lobby-command.txt', 'settings-view.txt', 'second-controller.txt', 'lobby-state.json', 'visual.json', 'coop-ready', 'fixture-ownership-active', 'communication-state.json', 'communication-command.json'):
         (output / name).unlink(missing_ok=True)
-    (output / "owned-content.fixture").write_text("Base, Clockwork, Riverfolk, Underworld, Exiles & Partisans")
     with online_session(lab, communications=True) as session:
         try:
-            session.start()
+            session.start(fixture_content=True)
             def healthy():
                 for name in ('error.txt', 'blocked-lobby-write.txt'):
                     if (output / name).exists():
@@ -365,6 +364,8 @@ def main():
             capture('native-mod-owned-home.png')
             window.click_menu('Resume a game')
             wait(lambda: (lab / 'client/native-menu-interactive').read_text() == 'saves', seconds=30, name='open saved matches')
+            if latest_save(lab / 'saves') != lab / 'saves' / original_save:
+                raise RuntimeError('The new lobby checkpoint is no longer first. No other saved match was opened.')
             window.click_menu('Save 1')
             wait(lambda: session.status()['phase'] == 'hosting', name='resume without launcher')
             wait(lambda: (lab / 'client/native-menu-screen').read_text() == 'playing', name='resume native board')

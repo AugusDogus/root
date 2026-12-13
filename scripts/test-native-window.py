@@ -110,6 +110,21 @@ class WindowTests(unittest.TestCase):
                     window.click(20, 30)
             self.assertEqual(run.call_args.args[0], ['xdotool', 'mouseup', '1'])
 
+    def test_partial_image_does_not_replace_a_finished_capture(self):
+        path = self.lab / 'capture.png'
+        path.write_bytes(b'previous')
+
+        def interrupted(arguments, **options):
+            Path(arguments[-1]).write_bytes(b'partial')
+            raise TimeoutError('capture interrupted')
+
+        with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \
+                patch.object(NativeWindow, 'window', return_value='123'), patch('subprocess.run', side_effect=interrupted):
+            with self.assertRaises(TimeoutError):
+                NativeWindow(self.lab).capture(path)
+        self.assertEqual(path.read_bytes(), b'previous')
+        self.assertEqual(list(self.lab.glob('*.png')), [path])
+
     def test_request_scene_only_when_a_new_frame_is_available(self):
         with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}):
             window = NativeWindow(self.lab)
@@ -138,6 +153,17 @@ class WindowTests(unittest.TestCase):
                 session.started = log.stat().st_mtime - 5
                 with self.assertRaisesRegex(RuntimeError, 'native UI callback'):
                     session.check_callbacks()
+
+    def test_a_crashed_lobby_cannot_configure_the_next_studio(self):
+        probe = self.lab / 'client/results/online-setup-probe'
+        session = NativeLauncherSession(self.lab)
+        session.prepare_probe(probe, fixture_content=True)
+        self.assertTrue((probe / 'owned-content.fixture').is_file())
+        (probe / 'fixture-ownership-active').touch()
+        (probe / 'command.txt').write_text('create')
+        (probe / 'lobby-command.txt').write_text('start')
+        session.prepare_probe(probe, fixture_content=False)
+        self.assertEqual(list(probe.iterdir()), [])
 
     def test_reject_offscreen_and_occluded_buttons(self):
         bounds = dict(x=123, y=456, inside=True, enabled=True, reachable=True)

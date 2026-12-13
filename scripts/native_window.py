@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 from test_diagnostics import atomic_json
@@ -120,7 +121,18 @@ class NativeWindow:
         raise TimeoutError('Match controls did not become interactive after the board opened.')
 
     def capture(self, path):
-        subprocess.run(['import', '-window', self.window(), str(path)], env=self.env, check=True, timeout=15)
+        # Encode quickly on a busy software renderer, and never publish a
+        # partial PNG if the display or the capture process goes away.
+        path = Path(path)
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.png', delete=False) as output:
+            temporary = Path(output.name)
+        try:
+            subprocess.run(['import', '-window', self.window(), '-limit', 'thread', '1',
+                            '-define', 'png:compression-level=1', '-define', 'png:compression-filter=0',
+                            str(temporary)], env=self.env, check=True, timeout=45)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def state(self):
         snapshot = self.latest()

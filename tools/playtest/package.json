@@ -1,0 +1,21 @@
+{
+  "name": "root-six-player-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mcp": "bun studio.ts",
+    "smoke": "bun smoke.ts",
+    "check": "tsc --noEmit && bun test",
+    "profile": "strobe bench studio.bench.ts --head . --check --pin none --reserve-cpus off --power keep"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "4.2.1",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "0.3.1",
+    "@hona/strobe": "0.44.1",
+    "@types/bun": "1.4.2",
+    "typescript": "7.0.2"
+  }
+}

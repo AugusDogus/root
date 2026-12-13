@@ -3,16 +3,22 @@ using static RootEngineProbe.LineupSeat;
 
 internal static class LineupTests
 {
-    public static void Run()
+    internal static FactionRule[] Rules()
     {
         var reach = new Dictionary<int, int>
         {
             [0] = 10, [1] = 7, [2] = 3, [3] = 5, [5] = 2, [6] = 2, [7] = 5,
             [8] = 8, [9] = 3, [14] = 9, [15] = 8
         };
-        var available = reach.Keys.ToArray();
-        var rules = reach.Select(pair => new FactionRule(pair.Key, pair.Value,
+        return reach.Select(pair => new FactionRule(pair.Key, pair.Value,
             pair.Key == 0 ? new[] { 10 } : Array.Empty<int>())).Append(new(10, null, new[] { 0 })).ToArray();
+    }
+
+    public static void Run()
+    {
+        var rules = Rules();
+        var reach = rules.Where(rule => rule.Reach.HasValue).ToDictionary(rule => rule.Id, rule => rule.Reach.GetValueOrDefault());
+        var available = reach.Keys.ToArray();
         var planner = new LineupPlanner(rules, 28);
         var random = new Random(2701);
         var draw = new Draw(available);

@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"fmt"
 	"image"
+	"image/draw"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/exp/shiny/driver"
@@ -52,8 +54,9 @@ func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan s
 		defer window.Release()
 		done := make(chan struct{})
 		defer close(done)
+		var pulseQueued atomic.Bool
 		go func() {
-			ticker := time.NewTicker(200 * time.Millisecond)
+			ticker := time.NewTicker(40 * time.Millisecond)
 			defer ticker.Stop()
 			for {
 				select {
@@ -65,7 +68,9 @@ func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan s
 				case message := <-updates:
 					window.Send(progressStatus(message))
 				case <-ticker.C:
-					window.Send(progressPulse{})
+					if pulseQueued.CompareAndSwap(false, true) {
+						window.Send(progressPulse{})
+					}
 				}
 			}
 		}()
@@ -73,13 +78,17 @@ func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan s
 		status := "Preparing Root..."
 		pulse := 0
 		dimensions := image.Pt(800, 500)
-		var buffer screen.Buffer
+		var buffer, indicator screen.Buffer
 		defer func() {
 			if buffer != nil {
 				buffer.Release()
 			}
+			if indicator != nil {
+				indicator.Release()
+			}
 		}()
 		for {
+			partial := false
 			switch event := window.NextEvent().(type) {
 			case lifecycle.Event:
 				if event.To == lifecycle.StageDead {
@@ -93,7 +102,9 @@ func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan s
 				dimensions = event.Size()
 			case paint.Event:
 			case progressPulse:
-				pulse = (pulse + 1) % 24
+				pulseQueued.Store(false)
+				pulse = (pulse + 1) % pulsePeriod
+				partial = true
 			default:
 				continue
 			}
@@ -110,8 +121,28 @@ func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan s
 					return
 				}
 			}
-			theme.paint(buffer.RGBA(), status, pulse)
-			window.Upload(image.Point{}, buffer, buffer.Bounds())
+			dirty := theme.paint(buffer.RGBA(), status, pulse)
+			if partial && dirty.Empty() {
+				continue
+			}
+			if partial && dirty != buffer.Bounds() {
+				// Both Shiny drivers convert every pixel in an uploaded buffer
+				// to BGRA and back, even for a small source rectangle.
+				if indicator == nil || indicator.Size() != dirty.Size() {
+					if indicator != nil {
+						indicator.Release()
+					}
+					indicator, err = display.NewBuffer(dirty.Size())
+					if err != nil {
+						fmt.Fprintln(os.Stderr, "Startup indicator buffer:", err)
+						return
+					}
+				}
+				draw.Draw(indicator.RGBA(), indicator.Bounds(), buffer.RGBA(), dirty.Min, draw.Src)
+				window.Upload(dirty.Min, indicator, indicator.Bounds())
+			} else {
+				window.Upload(image.Point{}, buffer, buffer.Bounds())
+			}
 			window.Publish()
 		}
 	})

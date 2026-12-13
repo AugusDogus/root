@@ -31,6 +31,7 @@ internal sealed class SeatHistory : IEnumerable<string>
     public (string[] Messages, int Next) Read(int after, int budget = 3 * 1024 * 1024)
     {
         if (after < First || after > Count) throw new ArgumentOutOfRangeException(nameof(after));
+        if (after == Count) return (Array.Empty<string>(), Count);
         var result = new List<string>();
         var used = 0;
         foreach (var entry in entries.Skip(after - First))

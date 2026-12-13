@@ -29,6 +29,7 @@ internal sealed class HostedMatch
     // Resolve through the stable account each time, including privacy checks.
     public tuber.canis.entities.TuberPlayerEntity[] SeatPlayers =>
         SeatInitialization.Select(player => Match.PlayersMap[player.accountID]).ToArray();
+    public tuber.canis.entities.TuberPlayerEntity PlayerAt(int seat) => Match.PlayersMap[SeatInitialization[seat].accountID];
     public TuberPlayerMatchInitData[] SeatInitialization { get; }
     public MatchThreadV2 Thread { get; }
     public string CheckpointInitialization { get; }
@@ -38,18 +39,46 @@ internal sealed class HostedMatch
     public int PlayerCount => Messages.Length;
     public MatchSetup PublicSetup => NativeMatchSetup.Read(Match.TuberMatchInitData, SeatInitialization) with
     { Factions = SeatPlayers.Select(player => (int)player.Faction).ToArray() };
+    private PublicTable? table;
+    private MatchSetup? tableSetup;
     public MatchLobby Lobby { get; } = new();
     public MatchChat Chat { get; } = new();
     public NativeTurnTimers Timers { get; } = new();
     private Il2CppSystem.Threading.Tasks.Task? resignation;
     private readonly HashSet<int> aiSelections = new();
     public bool IsHumanSeat(int seat) => NativeMatchSetup.IsHumanSeat(SeatInitialization[seat]);
+
+    public PublicTable ReadTable()
+    {
+        // Never cache Unity entities. A draft can replace them, and presence,
+        // names, readiness and resignation can change without a move.
+        var players = new TablePlayer[PlayerCount];
+        for (var i = 0; i < players.Length; i++)
+        {
+            var player = PlayerAt(i);
+            var seat = SeatInitialization[i];
+            var faction = (int)player.Faction;
+            if (tableSetup is { } prior && (prior.Factions[i] != faction ||
+                prior.Characters[i] != (int)seat.StartingCharacter)) tableSetup = null;
+            players[i] = new TablePlayer(seat.accountID.ToString(), MatchLobby.CleanName(seat.name), faction,
+                faction == 4 ? null : tuber.canis.entities.TuberEntityExtensions.VictoryPoints(player),
+                faction != 4 && player.ActivatedDominance);
+        }
+        tableSetup ??= NativeMatchSetup.Read(Match.TuberMatchInitData, SeatInitialization) with
+            { Factions = players.Select(player => player.Faction).ToArray() };
+        var seats = Lobby.Status(tableSetup, i => Match.HasResigned(SeatInitialization[i].accountID));
+        table = PublicTable.Publish(table, tableSetup, players, seats);
+        tableSetup = table.Setup;
+        return table;
+    }
+
     public void AdvanceAIPlayers(Action<Il2CppSystem.Collections.IEnumerator> start)
     {
         if (Resigning || Match.GameOverD) return;
         aiSelections.RemoveWhere(counter => !Thread.HasPendingResponse(counter));
-        foreach (var player in SeatPlayers)
+        for (var seat = 0; seat < PlayerCount; seat++)
         {
+            var player = PlayerAt(seat);
             if (!player.IsAI || player.IsClockwork()) continue;
             var counter = Thread.GetCounterForPlayerEntity(player);
             if (!Thread.HasPendingResponse(counter) || !aiSelections.Add(counter)) continue;
@@ -86,7 +115,7 @@ internal sealed class HostedMatch
         var state = new SerializeGameState(Match.TuberPlaymat,
             accounts.Cast<Il2CppSystem.Collections.Generic.IEnumerable<AccountID>>(), Match).GetState();
         state.Entities = Canis.messages.SerializedGameStateObfuscator.Instance.ObfuscateEntity(
-            Match, SeatPlayers[seat], state.Entities, Canis.obfuscation.Visibility.Public);
+            Match, PlayerAt(seat), state.Entities, Canis.obfuscation.Visibility.Public);
         state = Canis.Match.StripUnusedAttributes(state);
         var messages = new List<string>
         {
@@ -99,7 +128,7 @@ internal sealed class HostedMatch
             return messages.ToArray();
         }
         if (!IsHumanSeat(seat) || Match.HasResigned(SeatInitialization[seat].accountID)) return messages.ToArray();
-        var counter = Thread.GetCounterForPlayerEntity(SeatPlayers[seat]);
+        var counter = Thread.GetCounterForPlayerEntity(PlayerAt(seat));
         if (Thread.HasPendingResponse(counter))
         {
             var selection = Canis.Match.StripUnusedAttributes(Thread.GetPlayerPendingResponse(counter).Item2.Selection);
@@ -129,6 +158,7 @@ internal sealed class HostedMatch
                  message.TryCast<SelectionMessage>() is not null)) return;
             var seat = seats[account.ToString()];
             Messages[seat].Add(json);
+            tableSetup = null;
             if (message.TryCast<Canis.messages.sequence.SequenceMessage>()?.Msg.TryCast<tuber.canis.messages.GameResults>() is not null)
                 completionMessages[seat] = json;
         });
@@ -210,7 +240,7 @@ internal sealed class HostedMatch
     public SelectionOffer? GetOffer(int seat)
     {
         if (!IsHumanSeat(seat) || Match.HasResigned(SeatInitialization[seat].accountID)) return null;
-        var counter = Thread.GetCounterForPlayerEntity(SeatPlayers[seat]);
+        var counter = Thread.GetCounterForPlayerEntity(PlayerAt(seat));
         if (Thread.HasPendingResponse(counter) == false)
             return null;
         var selection = Thread.GetPlayerPendingResponse(counter).Item2.Selection.TryCast<SelectionWithTargetsRequired>();
@@ -234,7 +264,7 @@ internal sealed class HostedMatch
     {
         if (Thread.HasPendingResponse(counter) == false)
             return ChoiceResult.NoSuchSelection;
-        if (Thread.GetPlayerEntityForCounter(counter).Pointer != SeatPlayers[seat].Pointer)
+        if (Thread.GetPlayerEntityForCounter(counter).Pointer != PlayerAt(seat).Pointer)
             return ChoiceResult.WrongPlayer;
         var selection = Thread.GetPlayerPendingResponse(counter).Item2.Selection.TryCast<SelectionWithTargetsRequired>();
         if (selection is null) return ChoiceResult.UnsupportedSelection;
@@ -253,7 +283,7 @@ internal sealed class HostedMatch
     public ChoiceResult Pass(int seat, int counter)
     {
         if (Thread.HasPendingResponse(counter) == false) return ChoiceResult.NoSuchSelection;
-        if (Thread.GetPlayerEntityForCounter(counter).Pointer != SeatPlayers[seat].Pointer) return ChoiceResult.WrongPlayer;
+        if (Thread.GetPlayerEntityForCounter(counter).Pointer != PlayerAt(seat).Pointer) return ChoiceResult.WrongPlayer;
         var selection = Thread.GetPlayerPendingResponse(counter).Item2.Selection.TryCast<SelectionWithTargetsRequired>();
         if (selection is null || selection.Forced) return ChoiceResult.UnsupportedSelection;
         if (selection.IgnoreFirst)
@@ -275,7 +305,7 @@ internal sealed class HostedMatch
     public ChoiceResult ChooseCustom(int seat, int counter, int? choice)
     {
         if (Thread.HasPendingResponse(counter) == false) return ChoiceResult.NoSuchSelection;
-        if (Thread.GetPlayerEntityForCounter(counter).Pointer != SeatPlayers[seat].Pointer) return ChoiceResult.WrongPlayer;
+        if (Thread.GetPlayerEntityForCounter(counter).Pointer != PlayerAt(seat).Pointer) return ChoiceResult.WrongPlayer;
         var selection = Thread.GetPlayerPendingResponse(counter).Item2.Selection;
         var archetype = selection.TryCast<ArchetypeCustomChoiceRequired>();
         var custom = selection.TryCast<CustomChoiceRequired>();
@@ -300,7 +330,7 @@ internal sealed class HostedMatch
     public ChoiceResult SetPrices(int seat, int counter, int handCard, int riverboats, int mercenaries)
     {
         if (Thread.HasPendingResponse(counter) == false) return ChoiceResult.NoSuchSelection;
-        if (Thread.GetPlayerEntityForCounter(counter).Pointer != SeatPlayers[seat].Pointer) return ChoiceResult.WrongPlayer;
+        if (Thread.GetPlayerEntityForCounter(counter).Pointer != PlayerAt(seat).Pointer) return ChoiceResult.WrongPlayer;
         if (Thread.GetPlayerPendingResponse(counter).Item2.Selection.TryCast<tuber.canis.messages.RiverfolkPricesRequired>() is null)
             return ChoiceResult.UnsupportedSelection;
         if (new[] { handCard, riverboats, mercenaries }.Any(price => price < 1 || price > 4)) return ChoiceResult.InvalidTarget;

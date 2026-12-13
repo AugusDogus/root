@@ -57,6 +57,7 @@ internal sealed class PrivateClient
     public Action? LobbyRejected { get; set; }
     public Action<ChatEntry[]>? ChatChanged { get; set; }
     private long chatVersion = -1;
+    private PublicTable? table;
     private readonly PrivateHostClock hostClock = new();
     public long ServerTimeMilliseconds => hostClock.Estimate(Environment.TickCount64);
     public void SendChat(string text)
@@ -228,21 +229,21 @@ internal sealed class PrivateClient
             {
                 PendingLobby = response;
                 Seat = response.GetProperty("seat").GetInt32() + 1;
-                Setup = MatchSetup.Parse(response.GetProperty("setup").GetRawText(), pendingLobby: true);
+                Setup = MatchSetup.Parse(response.GetProperty("setup"), pendingLobby: true);
                 Lobby = response.TryGetProperty("lobby", out var presence) ? MatchLobby.Parse(presence) : Array.Empty<SeatStatus>();
                 LobbyChanged?.Invoke(response);
             }
             else if (response.TryGetProperty("messages", out var messages))
             {
                 if (PendingLobby is not null) { PendingLobby = null; LobbyStarted?.Invoke(); }
-                if (response.TryGetProperty("reset", out var reset) && reset.GetBoolean())
+                var snapshot = response.TryGetProperty("reset", out var reset) && reset.GetBoolean();
+                if (snapshot)
                 { outgoing.Clear(); incoming.Clear(); }
                 GameOver = response.GetProperty("gameOver").GetBoolean();
                 Transitioning = response.TryGetProperty("transitioning", out var transition) && transition.GetBoolean();
                 Winner = response.GetProperty("winner").GetString();
-                Lobby = response.TryGetProperty("lobby", out var lobby) ? MatchLobby.Parse(lobby) : Array.Empty<SeatStatus>();
-                if (response.TryGetProperty("setup", out var settings)) Setup = MatchSetup.Parse(settings.GetRawText());
-                Players = TablePlayer.Read(response.GetProperty("roster"), Setup, Players);
+                table = PublicTable.Read(response, table, snapshot);
+                (Setup, Players, Lobby) = (table.Setup, table.Players, table.Seats);
                 if (Winner is { } winner)
                     Winner = Players.FirstOrDefault(player => player.Account == winner)?.FactionName;
                 if (launched == false)
@@ -292,7 +293,9 @@ internal sealed class PrivateClient
                 queuedChat = null;
                 request = new { op = "chat", token, text };
             }
-            else request = new { op = launched || PendingLobby is not null ? "poll" : "join", token, after = cursor, chatVersion, name = DisplayName, metadata = JoinMetadata };
+            else if (launched) request = new { op = "poll", token, after = cursor, chatVersion, tableVersion = table?.Version };
+            else request = new { op = PendingLobby is not null ? "poll" : "join", token, after = cursor, chatVersion,
+                name = DisplayName, metadata = JoinMetadata };
             pending = ExchangeWithReceipt(request);
             nextPoll = now + 0.25f;
         }

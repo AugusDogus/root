@@ -56,6 +56,23 @@ internal sealed record MatchSetup
     public static bool IsClockwork(int id) => id is >= 10 and <= 13;
     public static readonly string[] BotDifficulties = { "Easy", "Normal", "Challenging", "Nightmare" };
 
+    // The native host can re-read all settings after an event. Arrays in
+    // records use reference equality, even when their public values agree.
+    public bool SameSettings(MatchSetup other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (Map != other.Map || Deck != other.Deck || AdvancedSetup != other.AdvancedSetup ||
+            FactionDraft != other.FactionDraft || CooperativeMode != other.CooperativeMode ||
+            EnableBluff != other.EnableBluff || BotDifficulty != other.BotDifficulty ||
+            VagabotCharacter != other.VagabotCharacter || !Factions.SequenceEqual(other.Factions) ||
+            !Characters.SequenceEqual(other.Characters) || !AI.SequenceEqual(other.AI) ||
+            !Landmarks.SequenceEqual(other.Landmarks) || !Hirelings.SequenceEqual(other.Hirelings) ||
+            BotTraits.Length != other.BotTraits.Length) return false;
+        for (var i = 0; i < BotTraits.Length; i++)
+            if (!BotTraits[i].SequenceEqual(other.BotTraits[i])) return false;
+        return true;
+    }
+
     public string? Validate(bool pendingLobby = false)
     {
         if (FactionDraft && !AdvancedSetup) return "Faction drafting requires advanced setup.";
@@ -92,9 +109,15 @@ internal sealed record MatchSetup
         return null;
     }
 
-    public static MatchSetup Parse(string json, bool pendingLobby = false)
+    public static MatchSetup Parse(string json, bool pendingLobby = false) =>
+        Checked(JsonSerializer.Deserialize<MatchSetup>(json), pendingLobby);
+
+    public static MatchSetup Parse(JsonElement json, bool pendingLobby = false) =>
+        Checked(json.Deserialize<MatchSetup>(), pendingLobby);
+
+    private static MatchSetup Checked(MatchSetup? setup, bool pendingLobby)
     {
-        var setup = JsonSerializer.Deserialize<MatchSetup>(json) ?? throw new InvalidDataException("Match settings are missing.");
+        if (setup is null) throw new InvalidDataException("Match settings are missing.");
         if (setup.Validate(pendingLobby) is { } error) throw new InvalidDataException(error);
         return setup;
     }

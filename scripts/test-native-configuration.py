@@ -52,13 +52,35 @@ def main():
             cursors = {seat: 0 for seat in humans}
             selections = {seat: None for seat in humans}
             identities = None
+            table = None
+            report['reusedTable'] = 0
+            report['updatedTable'] = 0
             rng = random.Random(12345)
             undo_ids = set()
             deadline = time.monotonic() + 180
             while report['decisions'] < 120:
-                replies = {seat: request(seat, {'op': 'join'} if identities is None else {'op': 'poll', 'after': cursors[seat]}) for seat in humans}
+                replies = {}
+                for seat in humans:
+                    command = {'op': 'join'} if identities is None else {'op': 'poll', 'after': cursors[seat]}
+                    if seat == humans[0] and table is not None:
+                        command['tableVersion'] = table['tableVersion']
+                    replies[seat] = request(seat, command)
                 assert all(reply['ok'] for reply in replies.values()), replies
                 reply = replies[humans[0]]
+                fields = ('setup', 'roster', 'lobby')
+                if reply['setup'] is None:
+                    assert table and table['tableVersion'] == reply['tableVersion'] and not reply['reset']
+                    assert all(reply[field] is None for field in fields)
+                    reply = {**reply, **{field: table[field] for field in fields}}
+                    report['reusedTable'] += 1
+                else:
+                    assert all(reply[field] is not None for field in fields)
+                    report['updatedTable'] += 1
+                table = reply
+                for peer in humans[1:]:
+                    other = replies[peer]
+                    if other['tableVersion'] == table['tableVersion']:
+                        assert all(other[field] == table[field] for field in fields), 'Acknowledged table differs from full poll'
                 accounts = [player['account'] for player in reply['roster']]
                 if identities is None:
                     identities = accounts
@@ -101,6 +123,7 @@ def main():
                     game.close()
                     game = GameProcess(discover(), lab / 'host', 'server', headless=True, save=checkpoint, resume=True)
                     endpoint = game.endpoint()
+                    table = None
                     for seat in humans:
                         after = request(seat, {'op': 'join'})
                         assert after['roster'] == before[seat]['roster']

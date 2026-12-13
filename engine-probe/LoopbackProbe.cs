@@ -99,7 +99,7 @@ internal static class LoopbackProbe
                             if (!outcome.GetProperty("ok").GetBoolean())
                             {
                                 TryInt(root, "counter", out var counter);
-                                var current = host.Thread.GetCounterForPlayerEntity(host.SeatPlayers[seat]);
+                                var current = host.Thread.GetCounterForPlayerEntity(host.PlayerAt(seat));
                                 var prompt = host.Thread.HasPendingResponse(current)
                                     ? host.Thread.GetPlayerPendingResponse(current).Item2.Selection.Prompt.ID : "none";
                                 // Do not log the request: it contains invitation credentials and may contain private cards.
@@ -175,7 +175,8 @@ internal static class LoopbackProbe
                 reset = true;
                 batch = (host.Snapshot(seat), history.Count);
             }
-            var setup = host.PublicSetup;
+            var table = host.ReadTable();
+            var unchanged = table.Acknowledged(request, reset);
             return new
             {
                 ok = true,
@@ -188,18 +189,14 @@ internal static class LoopbackProbe
                 transitioning = host.Resigning,
                 winner = host.Match.WinnerExists ? host.Match.Winner.ToString() : null,
                 gameId = host.Match.TuberMatchInitData.gameID.ToString(),
-                setup,
+                tableVersion = table.Version,
+                setup = unchanged ? null : table.Setup,
                 chat = host.Chat.Read(request),
                 initialization = op == "join" || after == 0 ? (JsonElement?)NativeClientConfiguration.Create(host) : null,
-                roster = host.SeatPlayers.Select((player, i) => new TablePlayer(
-                    host.SeatInitialization[i].accountID.ToString(), MatchLobby.CleanName(host.SeatInitialization[i].name),
-                    (int)player.Faction,
-                    setup.Factions[i] == 4 ? null : tuber.canis.entities.TuberEntityExtensions.VictoryPoints(player),
-                    setup.Factions[i] != 4 && player.ActivatedDominance)).ToArray(),
+                roster = unchanged ? null : table.Players,
                 next = batch.Next,
                 reset,
-                lobby = host.Lobby.Status(setup,
-                    index => host.Match.HasResigned(host.SeatInitialization[index].accountID)),
+                lobby = unchanged ? null : table.Seats,
                 offer = host.GetOffer(seat),
                 messages = batch.Messages.Select(json => JsonSerializer.Deserialize<JsonElement>(json)).ToArray()
             };

@@ -21,6 +21,7 @@ AuthorityWireTests.Run();
 RecoveryTests.Run();
 LobbyTests.Run();
 TablePlayerTests.Run();
+PublicTableTests.Run();
 SteamSeatTests.Run();
 ChatTests.Run();
 HistoryInkTests.Run();

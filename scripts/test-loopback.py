@@ -82,6 +82,34 @@ with (OUTPUT / 'launch.log').open('w') as log:
         other_deck = child(child(states[0]['entities'], 'EyrieDynastiesPlayer'), 'Deck')
         check(len(owner_deck['children']) == 4 and other_deck['children'] == [], 'Eyrie private deck is visible to its owner and omitted for another player')
 
+        # Presence, name and readiness can change without any game messages.
+        def table_poll(known):
+            return exchange(endpoint, {'op': 'poll', 'token': endpoint['tokens'][0], 'after': clients[0]['next'],
+                                       'tableVersion': known, 'chatVersion': 0})
+
+        full = table_poll(-1)
+        cached = table_poll(full['tableVersion'])
+        fields = ('setup', 'lobby', 'roster')
+        check(all(cached[key] is None for key in fields) and cached['offer'] == full['offer'],
+              'An acknowledged table is omitted without losing the private offer')
+        def size(reply):
+            return len(json.dumps(reply, separators=(',', ':')).encode())
+        check(size(cached) < size(full) // 2, 'An idle poll is less than half the full table reply')
+        print(f"Idle reply with table {size(full)} bytes, acknowledged {size(cached)} bytes", flush=True)
+        guest = endpoint['tokens'][1]
+        check(exchange(endpoint, {'op': 'ready', 'token': guest, 'ready': True})['ok'], 'Guest sets ready')
+        ready = table_poll(full['tableVersion'])
+        check(ready['lobby'][1]['Ready'] and ready['tableVersion'] > full['tableVersion'],
+              'Readiness invalidates the acknowledged table')
+        joined = exchange(endpoint, {'op': 'join', 'token': guest, 'name': 'New guest',
+                                     'tableVersion': ready['tableVersion']})
+        check(all(joined[key] for key in fields) and joined['reset'], 'A reconnect always receives the full table')
+        renamed = table_poll(ready['tableVersion'])
+        check(renamed['roster'][1]['name'] == 'New guest' and not renamed['lobby'][1]['Ready'],
+              'Changing names also updates other seats and clears readiness')
+        unknown = table_poll('bad')
+        check(all(unknown[key] for key in fields), 'Unknown table versions return full public fields')
+
         offer = clients[0]['offer']
         check(offer['Prompt'].endswith('MarquiseDeCatSetup.ChooseStarting'), 'Marquise receives the legal keep-placement prompt')
         check(all(client['offer'] is None for client in clients[1:]), 'Other seats do not receive Marquise selection offers')

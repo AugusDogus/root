@@ -168,6 +168,9 @@ class WindowTests(unittest.TestCase):
             session.status()
         (self.lab / 'client/session-status.json').write_text('{"phase":"menu","error":""}')
         self.assertEqual(session.status()['phase'], 'menu')
+        (self.lab / 'client/session-status.json').write_text('{"phase":"stopped","error":""}')
+        session.stop()
+        self.assertEqual(session.status()['phase'], 'stopped')
 
     def test_a_crashed_lobby_cannot_configure_the_next_studio(self):
         probe = self.lab / 'client/results/online-setup-probe'

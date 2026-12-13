@@ -25,6 +25,7 @@ class NativeLauncherSession:
         self.lab = lab
         self.communications = communications
         self.started = None
+        self.shutdown_requested = False
         self.launcher = None
         self.log = None
         self.command = ([str(PROJECT / '.lab/native-launcher-build/lab-client')]
@@ -33,6 +34,7 @@ class NativeLauncherSession:
 
     def start(self, *, fixture_content=False):
         require_test_budget()
+        self.shutdown_requested = False
         if not self.lab.resolve().is_relative_to(PROJECT / '.lab'):
             raise ValueError('Choose a dedicated test directory under .lab. No game was started.')
         for name in ('native-menu-ready', 'native-menu-screen', 'native-menu-interactive', 'native-board-settings.json',
@@ -99,7 +101,7 @@ class NativeLauncherSession:
         path = self.lab / 'client/session-status.json'
         if path.exists():
             state = json.loads(path.read_text())
-            if state['phase'] == 'stopped':
+            if state['phase'] == 'stopped' and not self.shutdown_requested:
                 log = self.lab / 'client/results/steam-online-test/player.log'
                 if self.started is not None and log.exists() and log.stat().st_mtime >= self.started:
                     with log.open('rb') as stream:
@@ -131,6 +133,7 @@ class NativeLauncherSession:
         assert retry.returncode != 0 and 'already running' in retry.stderr, 'Launcher allowed setup while Root was running'
 
     def stop(self):
+        self.shutdown_requested = True
         try:
             if self.launcher is None:
                 return

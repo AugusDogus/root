@@ -1,8 +1,49 @@
-# Root Six Player 0.8.0 local playtest
+# Root Six Player 0.8.0 playtest and 0.8.1 regression checks
 
-December 13, 2026. Root 2.1.5, Steam build 22238765. These are local results on Linux with Proton. The hashes below identify the local builds. To verify a download, use `SHA256SUMS` from the [GitHub release](https://github.com/AugusDogus/root/releases/tag/v0.8.0).
+December 13, 2026. Root 2.1.5, Steam build 22238765. These tests ran on Linux with Proton. The first section uses the [published release](https://github.com/AugusDogus/root/releases/tag/v0.8.0). The local builds have separate hashes.
 
-## Packaged build
+## Published 0.8.0 AppImage
+
+The public AppImage matched the release checksum `7dea35f82e7b7be9d0eb78e611743177f31ba524a83f4f100bafe4daa5bead8a`. It prepared a fresh host and client in 95 seconds (`20261213T214501Z-3dae9914`). Both copies used the plugin extracted from that package, SHA-256 `682a13001fa89af3d8ff97f07b1c7f85328a83caf3c48803f9c33ac66532d8b0`.
+
+### Steam reconnect and host restart
+
+In two runs (`20261213T214704Z-1eb7f597` and `20261213T221200Z-958590e4`), seat six connected through SteamNetworkingSockets, lost the connection, reconnected and used the native Riverfolk control to place one warrior. Both processes closed. The restarted host rejected all six old credentials. The game ID, setup, roster, chat, six filtered views and pending choices matched the saved game.
+
+The guest rejoined with fresh credentials, lost the connection again and placed a second warrior after reconnecting. Each session submitted one accepted move. In both pairs of captures, the same clearing went from one Riverfolk warrior to two and supply fell from 11 to 10. The save changed and all six seats agreed on the board. This used a single Steam account connected to itself. No invitations were sent.
+
+### Six-seat expansion matches
+
+The published rules host ran two complete matches in `20261213T220542Z-609d0607`. Six scripted seats sent decisions to the host using the private loopback protocol. Both used the Exiles & Partisans deck and seed 12345. Each seat acted, received the same final standings and saw them again after rejoining. The host's winner matched the native results. The test checked all six hands and the shared deck at the start and every 100 decisions, including Riverfolk's public hand on Mountain.
+
+| Map | Factions | Winner | Accepted decisions | Six-seat privacy checks |
+| --- | --- | --- | ---: | ---: |
+| Winter | Marquise, Eyrie, Alliance, Harrier, Ronin, Duchy | Woodland Alliance, 30 VP | 2,116 | 22 |
+| Mountain | Hundreds, Keepers, Duchy, Corvids, Lizards, Riverfolk | Riverfolk Company, 37 VP | 456 | 5 |
+
+Winter used Elder Treetop, Lost City, Popular Band, Vault Keepers and Flame Bearers. The Vagabonds made Explore and Aid choices. The native log recorded ten battle starts, Saboteurs and the Duchy's Marshal, Captain and Foremole.
+
+Mountain used The Exile, Popular Band and Furious Protector. The Keepers chose how to delve and move relics. The native log recorded a Corvid plot, a successful minister sway, six riverboat purchases and two mercenary purchases.
+
+Both first attempts (`20261213T215247Z-5d56b8d7`) reached the 3,000-decision limit. The test player kept picking a minister when the Duchy had none available. Root returned to revealing cards. The driver now passes on that specific optional prompt and detects repeated choices with no change of seat or score. The published mod stayed unchanged.
+
+### Disabled building choice in 0.8.0
+
+An additional Mountain match with seed 24680 (`20261213T221753Z-e3ee9941`) ended at decision 310 without a winner. The test player selected Market when only Citadel was enabled. The host accepted the in-range button index. Root raised a null reference in `DuchyBuildAction` and returned six identical results with no winning player. The automated test failed. This was a direct submission to the host. We have no evidence that an ordinary click in Root can submit a disabled building.
+
+The driver now checks availability on all faction buttons. With the same seed, the published build completed a new Mountain game in 868 decisions (`20261213T222518Z-4fba62c9`). Riverfolk won with 31 VP. This run had four Duchy building choices and nine checks of all six private views. A separate Lake game with four AI opponents resumed successfully and reached 120 human decisions (`20261213T222022Z-be2035e3`).
+
+## Disabled choice fix in 0.8.1
+
+The 0.8.1 host rejects disabled choices before passing them to Root. The tests below used a local build of the fix before the version bump, plugin SHA-256 `64b9cc01b132e9cc708ca6835b8c20f2b81a5c1777b8b2c79a371f080a121b6c`. All 673 native selection cases passed, including missing, true and false disabled flags (`20261213T223010Z-267b4991`).
+
+On Mountain (`20261213T223051Z-d66609d3`), the host rejected both a disabled Market and a disabled Riverfolk service. It accepted the enabled alternative with the same decision counter each time. Riverfolk won with 32 VP after 558 decisions and all six seats agreed on the standings live and after rejoining.
+
+The 143 host checks passed in `20261213T223236Z-f11dae76`. Its Winter match stopped at 3,000 decisions with all seats active and the Marquise at 24 VP. The outcome is unknown. The full expansion test now allows 6,000 decisions. Another run (`20261213T224009Z-67b6db53`) caught the driver repeatedly trying another minister after an unsuccessful reveal. The driver now also exercises the option to end Sway when Root still offers ministers.
+
+Winter finished with a shared dominance win for the Eyrie and Ronin in `20261213T224142Z-c2de8d15`. The match took 2,093 decisions and passed 21 checks of all six private views. Every seat received both winners live and on rejoin. In the following spectator game, the Eyrie won at 30 VP after 197 human decisions. Seats two and one watched 225 and 136 piece movements respectively after resigning. Neither received a playable choice. The 23 driver tests and 20 budget and diagnostics tests also passed, along with the runner isolation check (`20261213T224135Z-9bc205f1`).
+
+## Local 0.8.0 packaged build
 
 The December 13 rebuild includes the faction sheet and spectator fixes. Both packages contain the same plugin. The original chat and host authority checks preceded these changes. The 739-decision match and both two-spectator matches ran with the final plugin.
 
@@ -95,6 +136,7 @@ python3 scripts/safe-test.py python3 scripts/test-gameplay.py --restart-at 5 --c
 python3 scripts/safe-test.py python3 scripts/test-gameplay.py --restart-at 250
 python3 scripts/safe-test.py python3 scripts/test-gameplay.py --exercise-undo --steps 3000
 python3 scripts/safe-test.py python3 scripts/test-gameplay.py --exercise-spectators --steps 3000
+python3 scripts/safe-test.py env ROOT_DLC_TEST_SEED=24680 python3 scripts/test-dlc.py --to-victory --exercise-disabled hirelings-d
 python3 scripts/safe-test.py python3 scripts/playtest.py setup
 python3 scripts/safe-test.py python3 scripts/playtest.py lineup
 ```
@@ -108,8 +150,16 @@ python3 scripts/safe-test.py env -u ROOT_TEST_LAB_CLIENT python3 scripts/test-on
 python3 scripts/safe-test.py python3 scripts/test-steamworks-game.py
 ```
 
+To test an already verified release AppImage, set `APPIMAGE` to its absolute path. The preparation command prints a log path under `.lab/test-runs/`. Use that directory's name as `RUN_ID` for both later commands. They check the plugin against the preparation manifest and leave it in place.
+
+```sh
+python3 scripts/safe-test.py env -u ROOT_TEST_LAB_CLIENT bash -ec '"$1" --appimage-extract-and-run --headless --prepare-only --data "$ROOT_TEST_RUN_DIR/release-lab"' bash "$APPIMAGE"
+python3 scripts/safe-test.py python3 scripts/test-steamworks-game.py --resume --prepared-run "$RUN_ID"
+python3 scripts/safe-test.py python3 scripts/test-dlc.py --to-victory --prepared-run "$RUN_ID" vagabonds hirelings-d
+```
+
 Use `report.json`, `stages.json` where available, and `output.log` inside each run. Keep the run directories private. A checkpoint contains all hands, and screenshots can contain chat or player names.
 
 ## Remaining checks
 
-Separate-account invitation delivery and reconnects, native Windows display scaling and installer handoff, and six simultaneous graphical clients remain unverified for this build.
+The [release workflow](https://github.com/AugusDogus/root/actions/runs/49162961753) passed the native Windows install, update, restart and uninstall tests. Separate-account invitation delivery and reconnects, Windows gameplay and display scaling, simultaneous timer recovery and six simultaneous graphical clients remain unverified for this build.

@@ -1,20 +1,18 @@
-# Root Six Player 0.8.0
+# Root Six Player 0.8.1
 
-- Use **Lineup** during setup to keep chosen factions, fill open AI seats, and shuffle a balanced table.
-- Choose **Match** to inspect each faction, manage invitations, or send a public table comment. Mute a player locally from their row.
-- Read history and chat above the hand, with separate controls for returning to the board.
-- Find recent saves by map, deck, and turn. An interrupted save leaves the previous complete match in place.
-- Keep watching the live board and chatting after resignation or a timeout. **Match** shows when AI has taken over a faction.
-- See setup and update progress on a new woodland launcher. The six miniature pieces work offline.
-- Reduce repeated network traffic and menu work during play.
+Fixed a case where submitting an unavailable Underground Duchy building could
+end the match without a winner. The host now rejects disabled choices and
+keeps the turn open so you can select an available option. This also applies
+to disabled Riverfolk services.
 
-Open version 0.7.7 to update automatically. If you use 0.7.6 or earlier,
+Close Root and open the 0.8.0 or 0.7.7 launcher to update automatically.
+Existing 0.8.0 saves remain compatible. If you use 0.7.6 or earlier,
 download this release manually. Those versions check the old repository name.
 
-On Windows, run **RootSixPlayer-0.8.0-Setup.exe**, then open **Root Six Player**
+On Windows, run **RootSixPlayer-0.8.1-Setup.exe**, then open **Root Six Player**
 from the Start menu.
 
-On Linux, download **RootSixPlayer-0.8.0-x86_64.AppImage**, allow it to run as a
+On Linux, download **RootSixPlayer-0.8.1-x86_64.AppImage**, allow it to run as a
 program in file properties, and open it. Keep it in a writable folder for
 automatic updates. If FUSE is unavailable, run it with `--appimage-extract-and-run`.
 

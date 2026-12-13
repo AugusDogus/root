@@ -11,10 +11,10 @@ import subprocess
 import sys
 import time
 from recovery_checks import crash_and_resume
-from selection_messages import latest_selection
 from test_client_support import exchange, stop
 from gameplay_driver import choose, choose_undo, cancel_destination
 from gameplay_checks import check_movement_retry, check_private_snapshots
+from gameplay_seats import GameplaySeats
 from alliance_actions import AllianceActions
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--restart-at', type=int, help='Autosave, crash the native host at this decision, and resume')
     parser.add_argument('--resume-checkpoint', type=Path, help='Play a private copy of an existing test checkpoint')
     parser.add_argument('--exercise-undo', action='store_true', help='Submit each offered Undo prompt once per seat, then continue to victory')
+    parser.add_argument('--exercise-spectators', action='store_true', help='Hand two seats to AI and verify both viewers through victory')
     parser.add_argument('--cancel-movement', action='store_true', help='Cancel a real destination choice and retry the original move')
     parser.add_argument('--alliance-actions', action='store_true', help='Stop after recruiting, organizing, and undoing Organize through the authority')
     args = parser.parse_args()
@@ -38,6 +39,8 @@ def main():
         parser.error('Restart after a decision and before the decision limit.')
     if args.cancel_movement and (args.exercise_undo or args.alliance_actions):
         parser.error('Run the focused movement check separately from Undo and Alliance tests.')
+    if args.exercise_spectators and (args.restart_at or args.resume_checkpoint or args.cancel_movement or args.alliance_actions):
+        parser.error('Run the two-spectator match from a new game through victory without restarting.')
     require_test_budget()
     os.umask(0o077)
     output = Path(os.environ['ROOT_TEST_RUN_DIR'])
@@ -81,15 +84,7 @@ def main():
                 raise TimeoutError('Host did not become ready')
             rng = random.Random(args.seed)
             undo_ids = set()
-            cursors = [0] * 6
-            selections = [None] * 6
-            def join_seats():
-                for seat, token in enumerate(endpoint['tokens']):
-                    joined = exchange(endpoint, {'op': 'join', 'token': token})
-                    assert joined['ok']
-                    cursors[seat] = joined['next']
-                    selections[seat] = latest_selection(joined)
-            join_seats()
+            seats = GameplaySeats(endpoint)
             previous_prompt = None
             previous_move = None
             repeated = 0
@@ -98,25 +93,22 @@ def main():
             for step in range(args.steps + 1):
                 if step == args.restart_at:
                     process, endpoint = crash_and_resume(PROJECT, process, endpoint, checkpoint, log)
-                    join_seats()
+                    seats = GameplaySeats(endpoint)
                     result['recovery'] = {'decision': step, 'sixSnapshotsAndPendingDecisionsMatch': True, 'oldInvitationsRejected': True}
                     print(f'Recovered after killing the native host at decision {step}; all six seat snapshots match', flush=True)
-                replies = []
-                for seat in range(6):
-                    reply = exchange(endpoint, {'op': 'poll', 'token': endpoint['tokens'][seat], 'after': cursors[seat]})
-                    assert reply['ok'], reply
-                    replies.append(reply)
-                    cursors[seat] = reply['next']
-                    selections[seat] = latest_selection(reply, selections[seat])
-                    if reply.get('gameOver'):
-                        assert reply['winner'] is not None
-                        result.update(status='passed', winnerSeat=next(i + 1 for i, p in enumerate(reply['roster']) if p['account'] == reply['winner']))
-                if result['status'] == 'passed':
+                replies, active = seats.poll()
+                if args.exercise_spectators and step in (40, 100) and step < args.steps and active:
+                    seats.resign(active[0][0])
+                    replies, active = seats.poll()
+                if any(reply['gameOver'] for reply in replies):
                     assert len(replies) == 6 and all(reply['gameOver'] for reply in replies)
+                    winner = replies[0]['winner']
+                    assert winner is not None and all(reply['winner'] == winner for reply in replies)
+                    result['winnerSeat'] = next(i + 1 for i, p in enumerate(replies[0]['roster']) if p['account'] == winner)
                     final_results = []
                     for reply in replies:
-                        game_results = next(message['value']['msg']['value'] for message in reply['messages']
-                                            if message['name'] == 'SequenceMessage' and message['value']['msg']['name'] == 'GameResults')
+                        game_results, = [message['value']['msg']['value'] for message in reply['messages']
+                                         if message['name'] == 'SequenceMessage' and message['value']['msg']['name'] == 'GameResults']
                         final_results.append(game_results['results'])
                     assert all(players == final_results[0] for players in final_results), 'All six seats must receive the same final standings'
                     assert len(final_results[0]) == 6
@@ -132,19 +124,26 @@ def main():
                     assert all(decisions[seat] > 0 for seat in range(1, 7))
                     if args.exercise_undo:
                         assert undone_prompts, 'Match completed without exercising an offered Undo action'
+                    if args.exercise_spectators:
+                        assert len(seats.spectators) == 2, 'Expected two different seats to resign'
+                        assert all(view.movements > 0 for view in seats.spectators.values()), 'A spectator missed all piece moves'
+                        result['spectators'] = {seat + 1: {'updates': view.updates, 'movements': view.movements}
+                                                for seat, view in seats.spectators.items()}
                     result['nativeLogCounts'] = dict(log_counts)
                     result['standings'] = [{key: player[key] for key in ['faction', 'score', 'didWin', 'wasDominanceWin']} for player in final_results[0]]
-                    for token in endpoint['tokens']:
+                    for seat, token in enumerate(endpoint['tokens']):
                         joined = exchange(endpoint, {'op': 'join', 'token': token})
                         assert joined['gameOver'] and len(joined['messages']) == 2
+                        if seat in seats.spectators:
+                            seats.spectators[seat].observe(joined)
                         assert joined['messages'][1]['value']['msg']['name'] == 'GameResults'
                         assert joined['messages'][1]['value']['msg']['value']['results'] == final_results[0], 'A late join must receive the completed match standings'
                     if checkpoint is not None:
                         process, endpoint = crash_and_resume(PROJECT, process, endpoint, checkpoint, log)
                         assert all(exchange(endpoint, {'op': 'join', 'token': token})['gameOver'] for token in endpoint['tokens'])
                         result.setdefault('recovery', {})['finishedMatchRestored'] = True
+                    result['status'] = 'passed'
                     break
-                active = [(seat, selection) for seat, selection in enumerate(selections) if selection is not None]
                 if not active:
                     (output / 'terminal-replies.json').write_text(json.dumps(replies, indent=2))
                 assert active, 'No pending selection before game over'

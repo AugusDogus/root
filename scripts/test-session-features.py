@@ -15,6 +15,8 @@ from main import lock_data
 from network import exchange
 from runtime import GameProcess
 from steam import discover
+from gameplay_checks import check_private_snapshots
+from gameplay_seats import Spectator
 from selection_messages import latest_selection
 from gameplay_driver import choose
 
@@ -34,6 +36,7 @@ def main():
             assert request(0, {'op': 'join'})['lobby'][1]['Ready'] is True
             assert request(1, {'op': 'ready', 'ready': 'yes'})['ok'] is False
             rng, undo = random.Random(12345), set()
+            watching = None
             for step in range(100):
                 replies = [request(seat, {'op': 'join'}) for seat in range(6)]
                 if replies[0]['gameOver']:
@@ -54,7 +57,6 @@ def main():
                 assert active, f'No human decision at step {step}'
                 seat, selection = active[0]
                 if step == 40:
-                    resigned = seat
                     assert request(seat, {'op': 'resign'})['ok'], 'Native resignation failed'
                     deadline = time.monotonic() + 30
                     while request(0, {'op': 'join'})['transitioning']:
@@ -76,16 +78,25 @@ def main():
                     restored = request(0, {'op': 'join'})
                     assert restored['lobby'][seat]['State'] == 'Resigned', 'Resignation lost on resume'
                     spectator = request(seat, {'op': 'join'})
-                    assert latest_selection(spectator) is None, 'Resumed spectator received a playable choice'
+                    watching = Spectator(seat)
+                    watching.observe(spectator)
+                    check_private_snapshots(endpoint)
+                    assert request(seat, {'op': 'chat', 'text': 'Still watching.'})['ok']
+                    other = (seat + 1) % len(endpoint['tokens'])
+                    received = request(other, {'op': 'join'})['chat']['Messages'][-1]
+                    assert received['Seat'] == seat + 1 and received['Text'] == 'Still watching.'
                     spectator_cursor = spectator['next']
                     continue
-                if step > 40:
-                    assert seat != resigned, 'Resigned player still blocks a human decision'
-                    spectator = request(resigned, {'op': 'poll', 'after': spectator_cursor})
+                if watching:
+                    assert seat != watching.seat, 'Resigned player still blocks a human decision'
+                    spectator = request(watching.seat, {'op': 'poll', 'after': spectator_cursor})
                     spectator_cursor = spectator['next']
-                    assert all(latest_selection({'messages': [message]}) is None for message in spectator['messages']), 'Spectator received a live playable choice'
+                    watching.observe(spectator)
                 assert request(seat, choose(selection, rng, undo)) == {'ok': True}
-            result = {'status': 'passed', 'decisions': step, 'readiness': True, 'resignation': True, 'resignedSeatRecovery': True, 'legacySaveRecovery': True}
+            assert watching and watching.movements > 0, 'The resumed spectator received no piece movements after resignation'
+            result = {'status': 'passed', 'decisions': step, 'readiness': True, 'resignation': True,
+                      'spectatorUpdates': watching.updates, 'spectatorMovements': watching.movements,
+                      'spectatorChat': True, 'resignedSeatRecovery': True, 'legacySaveRecovery': True}
             (PROJECT / 'results/session-features-test.json').write_text(json.dumps(result))
             print(json.dumps(result), flush=True)
         except Exception:

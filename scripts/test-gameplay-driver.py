@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from gameplay_driver import choose, choose_undo, cancel_destination
+from gameplay_seats import GameplaySeats, Spectator
 from alliance_actions import AllianceActions
 from recovery_checks import crash_test_host
 
@@ -45,6 +46,36 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'exactly one'):
                     crash_test_host(root, checkpoint, proc)
                 self.assertEqual(send.call_count, 1)
+
+
+class SpectatorTests(unittest.TestCase):
+    def test_finished_selection_cannot_hide_a_playable_message(self):
+        watcher = Spectator(0)
+        reply = {'lobby': [{'State': 'Resigned'}], 'offer': None, 'reset': False,
+                 'messages': [{'name': 'SequenceMessage', 'value': {'msg': {
+                     'name': 'SelectionWithTargetsRequired', 'value': {'counter': 7}}}},
+                     {'name': 'SelectionFinished'}]}
+        with self.assertRaisesRegex(AssertionError, 'playable choice'):
+            watcher.observe(reply)
+        with self.assertRaisesRegex(AssertionError, 'offered a move'):
+            watcher.observe({**reply, 'messages': [], 'offer': {'Counter': 7}})
+
+    def test_ai_victory_mid_poll_keeps_each_live_result_once(self):
+        def reply(cursor, finished):
+            return {'ok': True, 'next': cursor, 'reset': cursor == 0, 'gameOver': finished,
+                    'lobby': [{'State': 'Resigned'}], 'offer': None,
+                    'messages': [{'name': 'SequenceMessage', 'value': {'msg': {'name': 'GameResults'}}}] if finished else []}
+
+        # Seat one was polled before the AI won. Reading seat two again would
+        # discard the final standings from its first poll.
+        responses = [reply(0, False)] * 6 + [reply(1, False)] + [reply(1, True)] * 5 + [reply(2, True)]
+        with patch('gameplay_seats.exchange', side_effect=responses) as send:
+            seats = GameplaySeats({'tokens': list(range(6))})
+            seats.spectators[0] = Spectator(0)
+            replies, active = seats.poll()
+            self.assertFalse(active)
+            self.assertTrue(all(r['gameOver'] and len(r['messages']) == 1 for r in replies))
+            self.assertEqual(send.call_args.args[1], {'op': 'poll', 'token': 0, 'after': 1})
 
 
 class DriverTests(unittest.TestCase):

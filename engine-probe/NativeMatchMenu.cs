@@ -77,7 +77,8 @@ internal sealed class NativeMatchMenu
             view.ActionArea($"Inspect {number}", 95, y, width, 67, () => Inspect(player));
             view.Faction(player.Faction, 115, y + 7, 53);
             view.Text(player.FactionName, 190, y, 295, 67, 24, TextAlignmentOptions.Left, Face.Bold);
-            var owner = number == client.Seat ? "You" : client.Setup.IsHumanSeat(number - 1) ? player.Name : "";
+            var owner = number == client.Seat ? "You" : client.Setup.IsHumanSeat(number - 1)
+                ? MatchLobby.DisplayName(player.Name, number) : "";
             if (owner.Length > 0)
             {
                 FitName(view.Text(owner, 496, y + 10, 238, 30, 21, TextAlignmentOptions.Left, Face.Bold), owner);

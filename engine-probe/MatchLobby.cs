@@ -6,6 +6,14 @@ internal sealed record SeatStatus(int Seat, string Name, string State, bool Read
 
 internal sealed class MatchLobby
 {
+    private static readonly HashSet<string> DefaultPlayerNames = Enumerable.Range(1, 6)
+        .Select(index => $"passandplay.defaultplayer{index}.name").ToHashSet(StringComparer.Ordinal);
+
+    // Local saves can retain a localization key, even after seats shuffle.
+    // Keep the original name and account intact in the save and on the wire.
+    public static string DisplayName(string name, int seat) =>
+        string.IsNullOrWhiteSpace(name) || DefaultPlayerNames.Contains(name) ? $"Player {seat}" : name;
+
     private readonly Func<long> milliseconds;
     private readonly long?[] seen = new long?[6];
     private readonly bool[] ready = new bool[6];

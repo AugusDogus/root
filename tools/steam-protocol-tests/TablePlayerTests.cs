@@ -5,6 +5,12 @@ internal static class TablePlayerTests
 {
     public static void Run()
     {
+        if (MatchLobby.DisplayName("passandplay.defaultplayer1.name", 5) != "Player 5" ||
+            MatchLobby.DisplayName("passandplay.defaultplayer4.name", 6) != "Player 6" ||
+            MatchLobby.DisplayName("  ", 2) != "Player 2" ||
+            MatchLobby.DisplayName("passandplay.defaultplayer4.name is me", 4) != "passandplay.defaultplayer4.name is me" ||
+            MatchLobby.DisplayName("🥾 <Pine>", 3) != "🥾 <Pine>")
+            throw new Exception("Only missing names and native local-player placeholders should use the current seat number.");
         var setup = new MatchSetup();
         var seats = setup.Factions.Select((id, index) => new TablePlayer(
             Guid.NewGuid().ToString(), "Same name", id, 7 + index, index is 1 or 3)).ToArray();

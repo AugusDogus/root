@@ -190,7 +190,7 @@ internal sealed class NativeChat : IDisposable
             var entry = visible[i];
             var message = new ClientChatMessage
             {
-                AccountID = new AccountID(entry.Account), ScreenName = entry.Name,
+                AccountID = new AccountID(entry.Account), ScreenName = MatchLobby.DisplayName(entry.Name, entry.Seat),
                 Message = entry.Text, Timestamp = entry.Timestamp,
                 Metadata = new Il2CppSystem.Collections.Generic.Dictionary<string, string>()
             };

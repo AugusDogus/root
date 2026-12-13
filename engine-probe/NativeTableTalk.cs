@@ -31,7 +31,7 @@ internal sealed class NativeTableTalk
         menu.Dialog("talk", self ? "Table talk" : target.FactionName, 1010, 59, 741, "S_icon_ChatExpand");
         var view = menu.View;
         var mute = !self && client.Setup.IsHumanSeat(seat - 1);
-        if (mute) view.Text(target.Name, 184, 155, 912, 42, 24, face: Face.Bold);
+        if (mute) view.Text(MatchLobby.DisplayName(target.Name, seat), 184, 155, 912, 42, 24, face: Face.Bold);
         view.Text("Choose a message to send to everyone at the table.", 185, mute ? 194 : 170, 910, 36, 23);
         for (var i = 0; i < lines.Length; i++)
         {

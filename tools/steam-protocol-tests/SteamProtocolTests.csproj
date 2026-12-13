@@ -13,6 +13,7 @@
     <Compile Include="../../engine-probe/AuthorityOwner.cs" Link="AuthorityOwner.cs" />
     <Compile Include="../../engine-probe/AuthorityWire.cs" Link="AuthorityWire.cs" />
     <Compile Include="../../engine-probe/MatchChat.cs" Link="MatchChat.cs" />
+    <Compile Include="../../engine-probe/ChatHistory.cs" Link="ChatHistory.cs" />
     <Compile Include="../../engine-probe/PrivateHostClock.cs" Link="PrivateHostClock.cs" />
     <Compile Include="../../engine-probe/SeatHistory.cs" Link="SeatHistory.cs" />
     <Compile Include="../../engine-probe/MatchConnection.cs" Link="MatchConnection.cs" />

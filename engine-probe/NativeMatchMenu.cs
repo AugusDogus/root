@@ -11,6 +11,7 @@ internal sealed class NativeMatchMenu
     private readonly NativeMenu menu;
     private readonly PrivateClient client;
     private readonly HostTable? host;
+    private readonly NativeTableTalk talk;
     private SeatStatus[] Roster() => host?.Roster() ?? client.Lobby;
     private readonly Action returnHome;
     private float refreshAt;
@@ -19,9 +20,10 @@ internal sealed class NativeMatchMenu
     private SeatStatus[] displayedSeats = Array.Empty<SeatStatus>();
     private TablePlayer[] displayedPlayers = Array.Empty<TablePlayer>();
 
-    public NativeMatchMenu(NativeMenu menu, PrivateClient client, HostTable? host, Action returnHome)
+    public NativeMatchMenu(NativeMenu menu, PrivateClient client, HostTable? host, NativeChat chat, Action returnHome)
     {
         this.menu = menu; this.client = client; this.host = host; this.returnHome = returnHome;
+        talk = new(menu, client, chat, Show);
         client.ConfirmResignation = ConfirmResign;
     }
 
@@ -63,6 +65,7 @@ internal sealed class NativeMatchMenu
         menu.DiagnosticsButton(106, 590);
         displayedSeats = Roster();
         displayedPlayers = client.Players;
+        var multiplayer = displayedSeats.Any(seat => seat.Seat != client.Seat && client.Setup.IsHumanSeat(seat.Seat - 1));
         foreach (var seat in displayedSeats)
         {
             var number = seat.Seat;
@@ -70,24 +73,26 @@ internal sealed class NativeMatchMenu
             var y = 127 + (number - 1) * 73;
             var view = menu.View;
             var invite = host is not null && HostTable.CanInvite(seat);
-            var width = invite ? 854 : 1090;
+            var width = invite || multiplayer ? 854 : 1090;
             view.ActionArea($"Inspect {number}", 95, y, width, 67, () => Inspect(player));
             view.Faction(player.Faction, 115, y + 7, 53);
             view.Text(player.FactionName, 190, y, 295, 67, 24, TextAlignmentOptions.Left, Face.Bold);
             var owner = number == client.Seat ? "You" : client.Setup.IsHumanSeat(number - 1) ? player.Name : "";
             if (owner.Length > 0)
             {
-                view.Text(owner, 496, y + 10, 238, 30, 21, TextAlignmentOptions.Left, Face.Bold).enableWordWrapping = false;
+                FitName(view.Text(owner, 496, y + 10, 238, 30, 21, TextAlignmentOptions.Left, Face.Bold), owner);
                 view.Text(seat.State, 496, y + 35, 238, 25, 18, TextAlignmentOptions.Left);
             }
             else view.Text(seat.State, 496, y, 238, 67, 22, TextAlignmentOptions.Left);
             view.Text(player.Progress, 741, y, 126, 67, 23, face: Face.Bold);
             view.Icon("S_btn_LogEntryMagnify", width + 26, y + 14, 39);
-            if (!invite)
-                view.Text("Faction sheet", 909, y, 191, 67, 22, TextAlignmentOptions.Right, Face.Bold);
             if (invite)
                 view.Button(seat.State == "Waiting" ? "Invite" : "Manage", 962, y + 4, 220, 59,
                     () => menu.InviteSeat(number), id: $"Invite {number}");
+            else if (multiplayer)
+                view.Button(number == client.Seat ? "Table talk" : "Banter", 962, y + 4, 220, 59,
+                    () => talk.Open(number), Style.Quiet, id: $"Talk {number}");
+            else view.Text("Faction sheet", 909, y, 191, 67, 22, TextAlignmentOptions.Right, Face.Bold);
         }
         var self = client.Lobby.FirstOrDefault(seat => seat.Seat == client.Seat);
         if (!client.GameOver && self?.State != "Resigned")

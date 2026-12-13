@@ -15,7 +15,8 @@ internal static class NativeCommunicationProbe
     private sealed record SendState(bool Active, bool Enabled, Point? Center);
     private sealed record MessageState(string? Name, string? Text, bool? NameRichText, bool? TextRichText,
         bool NameActive, bool SocialButtonActive, bool SocialButtonEnabled,
-        bool TextActive, bool? TextCulled, float? TextAlpha, Bounds? TextBounds, Bounds? TextGlyphBounds, int MeshCharacters);
+        bool TextActive, bool? TextCulled, float? TextAlpha, Bounds? TextBounds, Bounds? TextGlyphBounds, int MeshCharacters,
+        float? NameSize, Bounds? NameGlyphBounds, Bounds? TimeGlyphBounds, int? Lines, bool? Truncated);
     private sealed record ChatState(string Name, string ViewPointer, bool Active, string? Provider, string? ProviderPointer, bool Initialized,
         int MessageCount, string? Input, bool? InputRichText, bool PanelCollapsed,
         SendState? SendButton, MessageState[] Rendered, Bounds? ViewportBounds, float? ScrollValue, bool ForceScrollToEnd, string? Error);
@@ -137,7 +138,9 @@ internal static class NativeCommunicationProbe
             named != null && named.playerChatSocialButton != null && named.playerChatSocialButton.interactable,
             text != null && text.gameObject.activeInHierarchy, renderer?.cull,
             text == null || renderer == null ? null : text.color.a * renderer.GetAlpha() * renderer.GetInheritedAlpha(),
-            text == null ? null : ScreenBounds(text.rectTransform), text == null ? null : GlyphBounds(text), text?.textInfo?.characterCount ?? 0);
+            text == null ? null : ScreenBounds(text.rectTransform), text == null ? null : GlyphBounds(text), text?.textInfo?.characterCount ?? 0,
+            named?.nameField?.fontSize, named?.nameField == null ? null : GlyphBounds(named.nameField),
+            named?.timestamp == null ? null : GlyphBounds(named.timestamp), text?.textInfo?.lineCount, text?.isTextTruncated);
     }
 
     private static Bounds? GlyphBounds(TMPro.TMP_Text text)

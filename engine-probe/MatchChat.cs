@@ -53,7 +53,7 @@ internal sealed class MatchChat
         return update;
     }
 
-    private static bool ValidText(string text) => text.Length is > 0 and <= MaximumLength &&
+    internal static bool ValidText(string text) => text.Length is > 0 and <= MaximumLength &&
         !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsControl);
 
     private static void Validate(ChatEntry[] entries)

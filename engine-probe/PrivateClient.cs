@@ -22,7 +22,7 @@ internal sealed class PrivateClient
     private readonly string token;
     private Func<object, Task<JsonElement>> exchange;
     private readonly Queue<object> outgoing = new();
-    private readonly Queue<string> outgoingChat = new();
+    private string? queuedChat;
     private readonly Queue<string> incoming = new();
     private sealed record ReceivedResponse(JsonElement Body, long SentAt, long ReceivedAt);
     private Task<ReceivedResponse>? pending;
@@ -59,7 +59,16 @@ internal sealed class PrivateClient
     private long chatVersion = -1;
     private readonly PrivateHostClock hostClock = new();
     public long ServerTimeMilliseconds => hostClock.Estimate(Environment.TickCount64);
-    public void SendChat(string text) => outgoingChat.Enqueue(text);
+    public void SendChat(string text)
+    {
+        if (ConnectionInterrupted)
+            Notice = "Chat is disconnected. Your message was not sent. Try again after reconnecting.";
+        else if (queuedChat is not null)
+            Notice = "One message is already waiting. Send your next message after it appears in chat.";
+        else if (!MatchChat.ValidText(text))
+            Notice = "Your message was not sent. Use 1 to 500 characters on one line.";
+        else queuedChat = text;
+    }
     public void LobbyCommand(string op, Dictionary<string, string>? metadata) => outgoing.Enqueue(new { op, token, metadata });
     public void ReleaseLobbySeat(int seat) => outgoing.Enqueue(new { op = "lobby-release", token, target = seat - 1 });
     public void Ready(bool ready) => outgoing.Enqueue(new { op = "ready", token, ready });
@@ -77,6 +86,11 @@ internal sealed class PrivateClient
     public void DiscardQueuedMoves()
     {
         outgoing.Clear();
+        if (queuedChat is not null)
+        {
+            queuedChat = null;
+            Notice = "The connection dropped before your queued message could be sent. Check chat before sending it again.";
+        }
         Transitioning = false;
         ConnectionInterrupted = true;
     }
@@ -84,7 +98,8 @@ internal sealed class PrivateClient
     {
         if (pending is { } abandoned) _ = abandoned.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
         pending = null;
-        outgoing.Clear(); incoming.Clear();
+        DiscardQueuedMoves();
+        incoming.Clear();
         chatVersion = -1;
         exchange = transport;
         outgoing.Enqueue(new { op = "join", token });
@@ -269,9 +284,14 @@ internal sealed class PrivateClient
             }
         if (pending is null && now >= nextPoll)
         {
-            var request = outgoing.TryDequeue(out var choice) ? choice
-                : outgoingChat.TryDequeue(out var text) ? new { op = "chat", token, text }
-                : (object)new { op = launched || PendingLobby is not null ? "poll" : "join", token, after = cursor, chatVersion, name = DisplayName, metadata = JoinMetadata };
+            object request;
+            if (outgoing.TryDequeue(out var choice)) request = choice;
+            else if (queuedChat is { } text)
+            {
+                queuedChat = null;
+                request = new { op = "chat", token, text };
+            }
+            else request = new { op = launched || PendingLobby is not null ? "poll" : "join", token, after = cursor, chatVersion, name = DisplayName, metadata = JoinMetadata };
             pending = ExchangeWithReceipt(request);
             nextPoll = now + 0.25f;
         }
@@ -362,7 +382,7 @@ internal sealed class PrivateClient
 
     internal static bool SendChoice(Il2CppSystem.Object __0)
     {
-        if (Active is not { } client) return false;
+        if (Active is not { ConnectionInterrupted: false } client) return false;
         // Root requests chat history automatically when opening the board.
         // Chat is outside this protocol; this read is not a failed player move.
         if (__0.TryCast<Canis.game.messages.chat.GetGameChat>() is not null) return false;

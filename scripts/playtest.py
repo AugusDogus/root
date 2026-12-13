@@ -5,10 +5,11 @@ import json
 from contextlib import ExitStack
 from itertools import combinations
 import os
+from pathlib import Path
 import tempfile
 import time
 
-from native_launcher_test import PROJECT, online_session
+from native_launcher_test import PROJECT, fixture_save, online_session
 from native_window import NativeWindow
 from test_budget import require_test_budget
 from test_diagnostics import Diagnostics, atomic_json
@@ -309,8 +310,11 @@ class Playtest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup'])
+    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk'])
+    parser.add_argument('--fixture', type=Path, help='Resume a disposable copy for a board journey')
     args = parser.parse_args()
+    if (args.journey == 'talk') != (args.fixture is not None):
+        parser.error('The talk journey requires --fixture. Other journeys start from home.')
     require_test_budget()
     os.umask(0o077)
     with online_session(PROJECT / '.lab/native-session-probe') as session:
@@ -323,6 +327,10 @@ def main():
             playtest.setup()
         elif args.journey == 'lineup':
             playtest.lineup()
+        elif args.journey == 'talk':
+            from board_playtest import talk
+            with fixture_save(session.lab, args.fixture, untimed=True):
+                talk(playtest)
         playtest.report()
 
 

@@ -53,7 +53,7 @@ public sealed class NativeChatProbe : MonoBehaviour
             if (lobbyRoot == null || lobbyProvider == null || lobbyView == null) throw new InvalidOperationException("Native lobby probe components were not created.");
             Step("lobby-attach-before-provider", () => bridge.Attach(lobbyRoot));
             Step("lobby-provider-late-assignment", () => lobbyView.chatProvider = lobbyProvider);
-            Step("lobby-discover-and-native-init", bridge.Update);
+            Step("lobby-discover-and-native-init", () => bridge.Update(false));
             Step("lobby-publish", () =>
             {
                 bridge.Apply(new[] { new ChatEntry(1, 1, TestAccount, "<b>Probe player</b>", "<b>Literal probe text</b>", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) });
@@ -110,7 +110,7 @@ public sealed class NativeChatProbe : MonoBehaviour
                     throw new InvalidOperationException("The native board chat send did not reach the private callback exactly once.");
                 CheckMessages(boardProvider, "board", 1);
             });
-            Step("chat-provider-update", bridge.Update);
+            Step("chat-provider-update", () => bridge.Update(true));
             Step("board-offline-service-fixture", InitializeBoardServices);
             Il2CppSystem.Collections.IEnumerator? createdStart = null;
             Step("board-native-start-construction", () => createdStart = boardProvider.Start());
@@ -161,6 +161,24 @@ public sealed class NativeChatProbe : MonoBehaviour
                 });
                 if (view.forceScrollToEnd)
                     throw new InvalidOperationException("An incoming message moved a reader away from older chat history.");
+            });
+            Step("board-incremental-history", () =>
+            {
+                var history = Enumerable.Range(1, MatchChat.Capacity)
+                    .Select(i => new ChatEntry(i, 1, TestAccount, "Host", $"Entry {i}", 1700000000000L + i)).ToArray();
+                bridge.Apply(history);
+                var previous = boardProvider.Messages[1].Pointer;
+                var guest = new ChatEntry(129, 2, "00000000-0000-0000-0000-000000000002", "Host", "Newest", 1700000000129);
+                bridge.Apply(history.Skip(1).Append(guest).ToArray());
+                if (boardProvider.Messages.Count != 128 || boardProvider.Messages[0].Pointer != previous ||
+                    boardProvider.Messages[127].Message != guest.Text)
+                    throw new InvalidOperationException("History rollover replaced retained entries or lost the new message.");
+                bridge.SetMuted(guest.Account, true);
+                if (boardProvider.Messages.Count != 127 || lobbyProvider.Messages.Count != 127)
+                    throw new InvalidOperationException("Mute did not filter the matching account in both private views.");
+                bridge.SetMuted(guest.Account, false);
+                if (boardProvider.Messages.Count != 128 || boardProvider.Messages[127].Message != guest.Text)
+                    throw new InvalidOperationException("Unmute lost the latest private message.");
             });
             Step("chat-dispose", bridge.Dispose);
             Step("lobby-disable-after-dispose", lobbyProvider.OnDisable);

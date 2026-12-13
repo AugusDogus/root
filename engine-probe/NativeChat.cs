@@ -15,7 +15,8 @@ internal sealed class NativeChat : IDisposable
     {
         public ChatProvider Provider { get; }
         public long Revision = -1;
-        public long LastMessage;
+        public IntPtr Attached;
+        public ChatEntry[] Published = Array.Empty<ChatEntry>();
         public bool Initializing;
         public bool ScrollAfterSend;
         public IntPtr PublishedList;
@@ -27,15 +28,14 @@ internal sealed class NativeChat : IDisposable
     private static bool patched;
     private readonly Action<string> send;
     private readonly Dictionary<IntPtr, Binding> bindings = new();
-    private readonly Dictionary<IntPtr, GameObject> attachedRoots = new();
     private readonly HashSet<IntPtr> privateMessages = new();
-    private readonly HashSet<IntPtr> attachedViews = new();
-    private ChatEntry[] history = Array.Empty<ChatEntry>();
+    private readonly Dictionary<IntPtr, ChatView> views = new();
+    private readonly ChatHistory history = new();
     private long revision;
     private float nextDiscovery;
     public int BoundViews { get; private set; }
     public int SentMessages { get; private set; }
-    public int MessageCount => history.Length;
+    public int MessageCount => history.Visible.Length;
 
     public NativeChat(Action<string> send)
     {
@@ -46,50 +46,76 @@ internal sealed class NativeChat : IDisposable
 
     public void Apply(ChatEntry[] messages)
     {
-        if (history.SequenceEqual(messages)) return;
-        history = messages.ToArray();
+        var prior = history.LatestId;
+        if (history.Apply(messages)) PublishHistory(prior);
+    }
+
+    public bool IsMuted(string account) => history.IsMuted(account);
+
+    public void SetMuted(string account, bool mute)
+    {
+        if (history.SetMuted(account, mute)) PublishHistory(history.LatestId);
+    }
+
+    public void OpenBoard()
+    {
+        foreach (var view in views.Values)
+        {
+            if (view == null || view.chatProvider?.TryCast<TuberGameChatProvider>() == null) continue;
+            if (view.panelCollapsed) view.Event_Expand();
+            if (bindings.TryGetValue(view.chatProvider.Pointer, out var binding)) binding.ScrollAfterSend = true;
+            return;
+        }
+    }
+
+    private void PublishHistory(long notifyAfter)
+    {
         revision++;
-        foreach (var binding in bindings.Values) Publish(binding);
+        foreach (var binding in bindings.Values.ToArray()) Publish(binding, notifyAfter);
     }
 
     public void Attach(GameObject root)
     {
-        attachedRoots[root.Pointer] = root;
-        AttachRoot(root);
+        // A lobby view can receive its provider after initialize. Remember
+        // the exact views under this private lobby, even when not bound yet.
+        foreach (var view in root.GetComponentsInChildren<ChatView>(true))
+        {
+            views[view.Pointer] = view;
+            AttachView(view);
+        }
     }
 
-    private void AttachRoot(GameObject root)
-    {
-        foreach (var view in root.GetComponentsInChildren<ChatView>(true)) AttachView(view);
-    }
-
-    public void Update()
+    public void Update(bool playing)
     {
         if (Time.unscaledTime < nextDiscovery) return;
         nextDiscovery = Time.unscaledTime + 0.5f;
-        foreach (var key in attachedRoots.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
-            attachedRoots.Remove(key);
-        // Root can assign or replace the view's provider after the waiting-room
-        // initialize callback. Revisit only explicitly attached lobby roots.
-        foreach (var root in attachedRoots.Values) AttachRoot(root);
+        foreach (var key in views.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
+            views.Remove(key);
         foreach (var key in bindings.Where(pair => pair.Value.Provider == null).Select(pair => pair.Key).ToArray())
         {
             foreach (var pointer in bindings[key].MessagePointers) privateMessages.Remove(pointer);
             bindings.Remove(key);
         }
+        // Search the scene only until the provider appears. Checking the
+        // cached components still handles native Start replacing Messages.
+        // The lobby can survive the transition while its close animation
+        // runs. It must not prevent discovery of the new board provider.
+        if (views.Count == 0 || playing && !views.Values.Any(view =>
+                view.chatProvider?.TryCast<TuberGameChatProvider>() != null))
+            foreach (var view in Object.FindObjectsOfType<ChatView>(true))
+                if (view.chatProvider != null && Owns(view.chatProvider)) views[view.Pointer] = view;
         BoundViews = 0;
-        foreach (var view in Object.FindObjectsOfType<ChatView>(true))
-            if (view.chatProvider != null && Owns(view.chatProvider) && AttachView(view)) BoundViews++;
+        foreach (var view in views.Values)
+            if (AttachView(view)) BoundViews++;
     }
 
     public void Dispose()
     {
         if (active == this) active = null;
         bindings.Clear();
-        attachedRoots.Clear();
+        views.Clear();
         privateMessages.Clear();
-        attachedViews.Clear();
-        history = Array.Empty<ChatEntry>();
+        history.Apply(Array.Empty<ChatEntry>());
     }
 
     private static bool IsPrivateKind(ChatProvider provider) =>
@@ -103,10 +129,16 @@ internal sealed class NativeChat : IDisposable
     private bool AttachView(ChatView view)
     {
         if (view.chatProvider == null || !IsPrivateKind(view.chatProvider)) return false;
-        Bind(view.chatProvider);
-        if (attachedViews.Add(view.Pointer))
+        var binding = Bind(view.chatProvider);
+        if (binding.Attached != view.Pointer)
         {
-            if (view.messageInput != null) view.messageInput.richText = false;
+            binding.Attached = view.Pointer;
+            if (view.messageInput != null)
+            {
+                view.messageInput.richText = false;
+                view.messageInput.characterLimit = MatchChat.MaximumLength;
+            }
+            NativeBoardPanels.FitChat(view);
             view.gameObject.SetActive(true);
         }
         return true;
@@ -130,23 +162,29 @@ internal sealed class NativeChat : IDisposable
         }
         if (provider.Messages is null)
             throw new InvalidOperationException("Root's private chat provider did not initialize its message list. Rejoin the room to retry; the host still has the chat history.");
-        Publish(binding);
+        Publish(binding, history.LatestId);
         return binding;
     }
 
-    private void Publish(Binding binding)
+    private void Publish(Binding binding, long notifyAfter)
     {
         var provider = binding.Provider;
         if (provider == null || provider.Messages is not { } messages) return;
         // Native Start can recreate or clear Messages while Initialized remains
         // true. Restore our acknowledged history even without a new host update.
-        if (binding.Revision == revision && binding.PublishedList == messages.Pointer && messages.Count == history.Length) return;
-        foreach (var pointer in binding.MessagePointers) privateMessages.Remove(pointer);
-        binding.MessagePointers.Clear();
-        messages.Clear();
+        var visible = history.Visible;
+        var intact = binding.PublishedList == messages.Pointer && messages.Count == binding.Published.Length;
+        if (intact && binding.Revision == revision) return;
+        var keep = intact ? ChatHistory.Retained(binding.Published, visible) : 0;
+        var remove = binding.MessagePointers.Count - keep;
+        for (var i = 0; i < remove; i++) privateMessages.Remove(binding.MessagePointers[i]);
+        binding.MessagePointers.RemoveRange(0, remove);
+        if (keep == 0) messages.Clear();
+        else for (var i = 0; i < remove; i++) messages.RemoveAt(0);
         ClientChatMessage? newest = null;
-        foreach (var entry in history)
+        for (var i = keep; i < visible.Length; i++)
         {
+            var entry = visible[i];
             var message = new ClientChatMessage
             {
                 AccountID = new AccountID(entry.Account), ScreenName = entry.Name,
@@ -156,23 +194,23 @@ internal sealed class NativeChat : IDisposable
             privateMessages.Add(message.Pointer);
             binding.MessagePointers.Add(message.Pointer);
             messages.Add(message);
-            if (entry.Id > binding.LastMessage) newest = message;
+            if (entry.Id > notifyAfter) newest = message;
         }
         provider.IncrementVersion();
         if (newest is not null) ScrollForNewMessages(binding);
         // Let Root raise its normal notification for newly received messages.
         if (newest is not null && binding.Revision >= 0 && provider.OnChatMessageAdded is { } added)
             added.Invoke(newest);
-        binding.LastMessage = history.Length == 0 ? 0 : history[^1].Id;
+        binding.Published = visible;
         binding.Revision = revision;
         binding.PublishedList = messages.Pointer;
     }
 
-    private static void ScrollForNewMessages(Binding binding)
+    private void ScrollForNewMessages(Binding binding)
     {
-        foreach (var view in Object.FindObjectsOfType<ChatView>(true))
+        foreach (var view in views.Values)
         {
-            if (view.chatProvider == null || view.chatProvider.Pointer != binding.Provider.Pointer) continue;
+            if (view == null || view.chatProvider == null || view.chatProvider.Pointer != binding.Provider.Pointer) continue;
             var scroll = view.scrollBar;
             // Native Send consumes this flag before the private host's echo
             // arrives. Re-arm it on delivery, after the message list changes.
@@ -258,6 +296,7 @@ internal sealed class NativeChat : IDisposable
         if (__instance.messageField != null)
         {
             __instance.messageField.richText = false;
+            __instance.messageField.parseCtrlCharacters = false;
             __instance.messageField.text = named is null ? $"{__0.ScreenName}: {__0.Message}" : __0.Message;
         }
         if (named is null) return;
@@ -267,6 +306,7 @@ internal sealed class NativeChat : IDisposable
             named.nameField.text = __0.ScreenName;
         }
         named.disableChatSocialButton = true;
+        NativeBoardPanels.FitMessage(named);
         // The native social button also contains the sender's name. Keep the
         // label visible while preventing actions for private account IDs.
         if (named.playerChatSocialButton != null) named.playerChatSocialButton.interactable = false;

@@ -204,6 +204,28 @@ internal static class SelectionValidationProbe
             client.Stop();
         }
         catch (Exception error) { failures.Add(error.ToString()); log.LogError($"RESIGNATION TEST FAILED: {error}"); }
+        try
+        {
+            var requests = new List<string>();
+            Task<JsonElement> Receive(object request)
+            {
+                requests.Add(JsonSerializer.SerializeToElement(request).GetProperty("op").GetString() ?? "");
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { ok = true }));
+            }
+            var client = new PrivateClient("test-token", Receive);
+            client.SendChat("Before reconnect");
+            client.DiscardQueuedMoves();
+            client.SendChat("During reconnect");
+            client.ReplaceTransport(Receive);
+            client.Update(0);
+            client.Update(1);
+            client.SendChat("New message");
+            client.Update(2);
+            if (!requests.SequenceEqual(new[] { "join", "join", "chat" }) || client.ConnectionInterrupted)
+                failures.Add("A dropped connection replayed queued chat, or prevented a new message after rejoining.");
+            client.Stop();
+        }
+        catch (Exception error) { failures.Add(error.ToString()); log.LogError($"CHAT RECONNECT TEST FAILED: {error}"); }
         File.WriteAllText(Path.Combine(output, "native-results.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
         File.WriteAllText(Path.Combine(output, "test-results.json"), JsonSerializer.Serialize(new { status = failures.Count == 0 ? "passed" : "failed", failures }));
         UnityEngine.Application.Quit(failures.Count == 0 ? 0 : 1);

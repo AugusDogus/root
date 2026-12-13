@@ -133,6 +133,26 @@ internal sealed class NativeMenuView
     }
 
     public enum Face { Body, Bold, Title }
+    public static void FitName(TMP_Text label, string name)
+    {
+        // Leave a deliberate ellipsis at a grapheme boundary. The full name
+        // is available on the addressed player's table talk screen.
+        label.enableWordWrapping = false;
+        label.enableAutoSizing = false;
+        var width = label.rectTransform.rect.width - 3;
+        if (label.GetPreferredValues(name).x <= width) return;
+        var offsets = System.Globalization.StringInfo.ParseCombiningCharacters(name);
+        var low = 0;
+        var high = offsets.Length - 1;
+        while (low < high)
+        {
+            var index = (low + high + 1) / 2;
+            if (label.GetPreferredValues(name[..offsets[index]] + "…").x <= width) low = index;
+            else high = index - 1;
+        }
+        label.text = name[..offsets[low]] + "…";
+    }
+
     public TMP_Text Text(string value, float x, float y, float width, float height, float size,
         TextAlignmentOptions alignment = TextAlignmentOptions.Center, Face face = Face.Body, Color? color = null, bool right = false)
     {

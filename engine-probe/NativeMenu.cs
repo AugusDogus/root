@@ -39,9 +39,9 @@ internal sealed class NativeMenu
     {
         PrivatePlaytestContent.Install();
         invitations = host is null ? null : new(this, host, client);
-        matchMenu = new(this, client, host, returnHome);
         chat?.Dispose();
         chat = new NativeChat(client.SendChat);
+        matchMenu = new(this, client, host, chat, returnHome);
         client.ChatChanged = chat.Apply;
         client.JoinMetadata = new()
         {
@@ -105,7 +105,7 @@ internal sealed class NativeMenu
     public void Update(float now)
     {
         matchMenu?.Update(now);
-        chat?.Update();
+        chat?.Update(playing);
         setupMenu.Update();
         saves.Update();
         UpdateToolbarVisibility();

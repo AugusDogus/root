@@ -42,6 +42,9 @@ report_dir="$lab_dir/results/$mode"
 if [[ "$mode" == recovery-tests && -n "${ROOT_TEST_RUN_DIR:-}" ]]; then
   report_dir="$ROOT_TEST_RUN_DIR/recovery"
 fi
+if [[ "$mode" == selection-tests && -n "${ROOT_TEST_RUN_DIR:-}" ]]; then
+  report_dir="$ROOT_TEST_RUN_DIR/selection"
+fi
 mkdir -p "$report_dir" "$lab_dir/shadercache"
 cleanup() {
   rm -f "$report_dir/display.json"

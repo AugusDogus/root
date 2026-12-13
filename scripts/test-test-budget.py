@@ -14,6 +14,13 @@ import test_budget
 
 
 class BudgetTests(unittest.TestCase):
+    def supervisor(self):
+        # These simulated failures must not replace the running service's
+        # own report. Completion persistence is tested in test-test-diagnostics.
+        supervisor = runpy.run_path(str(PROJECT / 'scripts/safe-test.py'))['supervise']
+        supervisor.__globals__['finish_run'] = Mock()
+        return supervisor
+
     def test_game_guard_distinguishes_owned_tests_from_other_games(self):
         with tempfile.TemporaryDirectory() as temporary:
             proc = Path(temporary)
@@ -30,7 +37,7 @@ class BudgetTests(unittest.TestCase):
             self.assertFalse(test_budget.external_game_running(proc))
 
     def test_game_guard_rejects_launch_before_starting_child(self):
-        supervise = runpy.run_path(str(PROJECT / 'scripts/safe-test.py'))['supervise']
+        supervise = self.supervisor()
         with patch.dict(supervise.__globals__, require_test_budget=Mock(), external_game_running=lambda: True), \
                 patch('subprocess.Popen') as launch:
             with self.assertRaisesRegex(RuntimeError, 'Root is running'):
@@ -38,7 +45,7 @@ class BudgetTests(unittest.TestCase):
         launch.assert_not_called()
 
     def test_running_job_stops_when_user_opens_root(self):
-        supervise = runpy.run_path(str(PROJECT / 'scripts/safe-test.py'))['supervise']
+        supervise = self.supervisor()
         child = Mock(pid=12345)
         child.poll.return_value = None
         with patch.dict(supervise.__globals__, require_test_budget=Mock(),
@@ -66,7 +73,7 @@ class BudgetTests(unittest.TestCase):
             self.check_budget('0::/root-private-test.service', available=7 * test_budget.GIB)
 
     def test_running_job_stops_on_memory_pressure(self):
-        supervise = runpy.run_path(str(PROJECT / 'scripts/safe-test.py'))['supervise']
+        supervise = self.supervisor()
         child = Mock(pid=12345)
         child.poll.return_value = None
         with patch.dict(supervise.__globals__, require_test_budget=Mock(), available_memory=lambda: 0), \

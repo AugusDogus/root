@@ -11,7 +11,7 @@ internal static class SelectionValidationProbe
 {
     public static void Run(ManualLogSource log)
     {
-        var output = Path.Combine(BepInEx.Paths.GameRootPath, "..", "results", "selection-tests");
+        var output = Environment.GetEnvironmentVariable("ROOT_LAB_OUTPUT") ?? throw new InvalidOperationException("Missing probe output");
         Directory.CreateDirectory(output);
         var results = new List<object>();
         var failures = new List<string>();

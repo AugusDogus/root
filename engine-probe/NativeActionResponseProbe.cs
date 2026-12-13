@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Canis.utils.ids;
 using dwd.core.match.selection;
 using Networking.selection.messages;
@@ -20,6 +21,7 @@ internal static class NativeActionResponseProbe
             var writer = writerObject.AddComponent<tuber.client.match.canis.TuberCanisMatch>();
             var factory = new SelectionNodeFactory();
             factory.OverrideSessionWriter(writer.Cast<dwd.core.session.ISessionWriter>());
+            CheckMovementCancel(factory, results, failures);
             for (var mask = 0; mask < 8; mask++)
             {
                 var information = Enumerable.Range(0, 3).Select(index => (TargetInformation)new EntityListTargetInformation
@@ -56,5 +58,50 @@ internal static class NativeActionResponseProbe
             }
         }
         finally { UnityEngine.Object.Destroy(writerObject); }
+    }
+
+    private static void CheckMovementCancel(SelectionNodeFactory factory, List<object> results, List<string> failures)
+    {
+        // A real MovePieces.SelectDestination prompt identifies an ability as
+        // its source, but keys the optional destination by the chosen clearing.
+        var ability = new EntityID(Guid.NewGuid().ToString());
+        var clearing = new EntityID(Guid.NewGuid().ToString());
+        var destination = new EntityID(Guid.NewGuid().ToString());
+        var offer = new SelectionWithTargetsRequired { SourceID = ability, IgnoreFirst = true, Forced = false };
+        var information = new TargetInformation[] { new EntityListTargetInformation
+        {
+            Selected = true, ValidTargets = new[] { destination },
+            NumberToSelect = 1, MinimumToSelect = 1, Forced = false
+        } };
+        offer.TargetMap.Add(clearing, information);
+        var node = new SelectionWithTargetsNode(offer, factory.Cast<ISelectionNodeFactory>());
+        node.Select(clearing);
+        node.Current = node.Cast<ISelectionNode>();
+        var next = node.NodeToAdvanceTo() ?? throw new InvalidOperationException("Missing destination node.");
+        node.Current = next;
+        var response = node.getResponseMessage(true).Cast<SelectionWithTargets>();
+        JsonElement sent = default;
+        var client = new PrivateClient("test-token", request =>
+        {
+            sent = JsonSerializer.SerializeToElement(request);
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { ok = true }));
+        });
+        try
+        {
+            PrivateClient.SendChoice(response);
+            client.Update(0);
+            // Passing would drop the selected clearing. Root sends an explicit
+            // empty destination list, even with a minimum of one on the offer.
+            var accepted = node.MayCancel && client.Notice is null &&
+                sent.ValueKind == JsonValueKind.Object && sent.GetProperty("op").GetString() == "targets" &&
+                sent.GetProperty("counter").GetInt32() == response.counter &&
+                sent.GetProperty("source").GetString() == clearing.ToString() &&
+                TargetChoice.TryParse(sent.GetProperty("targets"), out var choices) &&
+                choices.Length == 1 && choices[0] is TargetChoice.Entities { Values.Length: 0 } &&
+                TargetChoice.ValidateResponse(information, choices) == ChoiceResult.Accepted;
+            if (!accepted) failures.Add("Movement cancellation did not reach the host as an empty destination for the chosen clearing.");
+            results.Add(new { kind = "movement-cancel", accepted });
+        }
+        finally { client.Stop(); }
     }
 }

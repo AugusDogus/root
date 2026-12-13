@@ -1,3 +1,8 @@
+using TMPro;
+using tuber.client.match.ui;
+using static RootEngineProbe.NativeMenuView;
+using Object = UnityEngine.Object;
+
 namespace RootEngineProbe;
 
 // Match controls stay separate from setup and the game's own board controls.
@@ -12,6 +17,7 @@ internal sealed class NativeMatchMenu
     private bool resultsShown;
     private bool transitioning;
     private SeatStatus[] displayedSeats = Array.Empty<SeatStatus>();
+    private TablePlayer[] displayedPlayers = Array.Empty<TablePlayer>();
 
     public NativeMatchMenu(NativeMenu menu, PrivateClient client, HostTable? host, Action returnHome)
     {
@@ -47,7 +53,7 @@ internal sealed class NativeMatchMenu
         if (menu.Screen == "match" && now >= refreshAt)
         {
             refreshAt = now + 2;
-            if (!Roster().SequenceEqual(displayedSeats)) Show();
+            if (!Roster().SequenceEqual(displayedSeats) || !client.Players.SequenceEqual(displayedPlayers)) Show();
         }
     }
 
@@ -56,14 +62,32 @@ internal sealed class NativeMatchMenu
         menu.Dialog("match", "Your table", 1180, 20, 780, "S_icon_PlayerIcon");
         menu.DiagnosticsButton(106, 590);
         displayedSeats = Roster();
+        displayedPlayers = client.Players;
         foreach (var seat in displayedSeats)
         {
-            var y = 123 + (seat.Seat - 1) * 71;
-            menu.View.Text($"{seat.Seat}. {seat.Name}", 80, y, 550, 55, 23);
-            menu.View.Text(seat.State, 640, y, 290, 55, 21);
-            if (host is not null && HostTable.CanInvite(seat))
-                menu.View.Button(seat.State == "Waiting" ? "Invite" : "Manage", 955, y, 245, 50,
-                    () => menu.InviteSeat(seat.Seat), id: $"Invite {seat.Seat}");
+            var number = seat.Seat;
+            var player = displayedPlayers[number - 1];
+            var y = 127 + (number - 1) * 73;
+            var view = menu.View;
+            var invite = host is not null && HostTable.CanInvite(seat);
+            var width = invite ? 854 : 1090;
+            view.ActionArea($"Inspect {number}", 95, y, width, 67, () => Inspect(player));
+            view.Faction(player.Faction, 115, y + 7, 53);
+            view.Text(player.FactionName, 190, y, 295, 67, 24, TextAlignmentOptions.Left, Face.Bold);
+            var owner = number == client.Seat ? "You" : client.Setup.IsHumanSeat(number - 1) ? player.Name : "";
+            if (owner.Length > 0)
+            {
+                view.Text(owner, 496, y + 10, 238, 30, 21, TextAlignmentOptions.Left, Face.Bold).enableWordWrapping = false;
+                view.Text(seat.State, 496, y + 35, 238, 25, 18, TextAlignmentOptions.Left);
+            }
+            else view.Text(seat.State, 496, y, 238, 67, 22, TextAlignmentOptions.Left);
+            view.Text(player.Progress, 741, y, 126, 67, 23, face: Face.Bold);
+            view.Icon("S_btn_LogEntryMagnify", width + 26, y + 14, 39);
+            if (!invite)
+                view.Text("Faction sheet", 909, y, 191, 67, 22, TextAlignmentOptions.Right, Face.Bold);
+            if (invite)
+                view.Button(seat.State == "Waiting" ? "Invite" : "Manage", 962, y + 4, 220, 59,
+                    () => menu.InviteSeat(number), id: $"Invite {number}");
         }
         var self = client.Lobby.FirstOrDefault(seat => seat.Seat == client.Seat);
         if (!client.GameOver && self?.State != "Resigned")
@@ -75,6 +99,21 @@ internal sealed class NativeMatchMenu
             host is null ? "You will leave this table. The host can invite you again."
                 : "This stops the match for everyone. Saved moves are kept, but any active turn timer keeps running. Resume later and send new invitations.", returnHome));
         menu.View.Button("Back to game", 450, 700, 380, 55, menu.ReturnToBoard);
+    }
+
+    private void Inspect(TablePlayer player)
+    {
+        // A prompt index follows the local board order, which is different
+        // for each guest. Resolve the active native button at click time.
+        var target = Object.FindObjectsOfType<PlayerInformationButton>()
+            .FirstOrDefault(button => button.parent?.data?.OwningPlayerID?.ToString() == player.Account);
+        if (target == null)
+        {
+            menu.Notice("Faction sheet unavailable", "Root is still setting up this player. Return to the board and try again after the next action.");
+            return;
+        }
+        menu.ReturnToBoard();
+        target.Event_ShowInformation();
     }
 
     private void ConfirmResign()
@@ -98,17 +137,32 @@ internal sealed class NativeMatchMenu
 
     private void Results()
     {
-        menu.Dialog("results", "Match complete", 1100, 40, 760, "S_icon_CrownHeader");
         var winners = client.Standings.Where(standing => standing.Won).ToArray();
-        menu.View.Text(winners.Length > 1 ? $"{winners.Length} factions won together."
-            : winners.Length == 1 ? $"Winner: {winners[0].Faction}" : "The match has ended.", 230, 140, 820, 60, 30);
+        var heading = winners.Length switch
+        {
+            0 => "Match complete",
+            1 => $"{MatchSetup.FactionName(winners[0].Faction)} wins!",
+            _ when winners.Any(player => player.Result is MatchStanding.Finish.Coalition) => "Coalition victory!",
+            _ => "Shared victory!"
+        };
+        menu.Dialog("results", heading, 1100, 30, 770, "S_icon_CrownHeader");
+        var view = menu.View;
         for (var index = 0; index < client.Standings.Length; index++)
         {
             var standing = client.Standings[index];
-            menu.View.Text(standing.Faction, 150, 230 + index * 50, 600, 45, 24);
-            menu.View.Text(standing.Dominance ? "Dominance victory" : $"{standing.Score} points" + (standing.Won ? " · Winner" : ""), 760, 230 + index * 50, 380, 45, 23);
+            var y = 149 + index * 76;
+            var tint = standing.Won ? new UnityEngine.Color(1, .73f, .34f) : new UnityEngine.Color(1, .93f, .79f);
+            view.Art("S_btn_9sliceBackerOffWhite", 143, y, 994, 72, tint);
+            view.Faction(standing.Faction, 165, y + 7, 58);
+            view.Text(MatchSetup.FactionName(standing.Faction), 245, y, 320, 72, 26, TextAlignmentOptions.Left, Face.Bold);
+            if (standing.Won)
+            {
+                view.Icon("S_icon_CrownHeader", 577, y + 13, 46);
+                view.Text("Winner", 627, y, 102, 72, 23, TextAlignmentOptions.Left, Face.Bold);
+            }
+            view.Text(standing.Detail, 741, y, 363, 72, 25, TextAlignmentOptions.Right, Face.Bold);
         }
-        menu.View.Button("View final board", 150, 650, 450, 65, menu.ReturnToBoard);
-        menu.View.Button("Return to menu", 680, 650, 450, 65, returnHome);
+        view.Button("View final board", 150, 650, 450, 70, menu.ReturnToBoard);
+        view.Button("Return to menu", 680, 650, 450, 70, returnHome, Style.Primary);
     }
 }

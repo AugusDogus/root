@@ -44,8 +44,18 @@ def main():
         client = session.status()['processId']
         window = NativeWindow(lab)
         def capture(name):
-            time.sleep(3)
+            # Software rendering can lag several frames behind the active
+            # menu. Wait for actual presentation instead of a wall-clock nap.
+            before = window.command('capture')
+            window.pointer(before['width'] // 2, 8)
+            window.wait_frame(before['frame'] + 7, timeout=60)
             window.capture(PROJECT / 'results' / name)
+            if name == 'native-menu-results.png':
+                from playtest import layout_errors
+                state = window.state()
+                assert 'View final board' in state['matchControls'] and not layout_errors(state), layout_errors(state)
+            elif name == 'native-menu-final-board.png':
+                assert 'Match' in window.state()['matchControls'], 'Final board controls never appeared'
         def screen(name):
             wait_for(lambda: healthy() and (lab / 'client/native-menu-screen').read_text() == name,
                      seconds=240 if name in ('playing', 'results') else 30)

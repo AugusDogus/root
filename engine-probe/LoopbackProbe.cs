@@ -191,12 +191,11 @@ internal static class LoopbackProbe
                 setup,
                 chat = host.Chat.Read(request),
                 initialization = op == "join" || after == 0 ? (JsonElement?)NativeClientConfiguration.Create(host) : null,
-                roster = Enumerable.Range(0, host.PlayerCount).Select(i => new
-                {
-                    account = host.SeatInitialization[i].accountID.ToString(),
-                    faction = (int)host.SeatPlayers[i].Faction,
-                    name = MatchLobby.CleanName(host.SeatInitialization[i].name)
-                }).ToArray(),
+                roster = host.SeatPlayers.Select((player, i) => new TablePlayer(
+                    host.SeatInitialization[i].accountID.ToString(), MatchLobby.CleanName(host.SeatInitialization[i].name),
+                    (int)player.Faction,
+                    setup.Factions[i] == 4 ? null : tuber.canis.entities.TuberEntityExtensions.VictoryPoints(player),
+                    setup.Factions[i] != 4 && player.ActivatedDominance)).ToArray(),
                 next = batch.Next,
                 reset,
                 lobby = host.Lobby.Status(setup,

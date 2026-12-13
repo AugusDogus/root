@@ -14,6 +14,7 @@ SeatHistoryTests.Run();
 AuthorityWireTests.Run();
 RecoveryTests.Run();
 LobbyTests.Run();
+TablePlayerTests.Run();
 SteamSeatTests.Run();
 ChatTests.Run();
 HostClockTests.Run();

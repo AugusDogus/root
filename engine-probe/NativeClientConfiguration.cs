@@ -27,12 +27,13 @@ internal static class NativeClientConfiguration
         };
         init.AddOption("matchType", source.ValueForOption("matchType", "Live"));
         init.AddOption("Timers", source.ValueForOption("Timers", "0"));
+        var players = host.SeatPlayers;
         for (var seat = 0; seat < host.PlayerCount; seat++)
         {
             var player = host.SeatInitialization[seat];
             var publicPlayer = new TuberPlayerMatchInitData(MatchLobby.CleanName(player.name), player.accountID)
             {
-                Faction = host.SeatPlayers[seat].Faction,
+                Faction = players[seat].Faction,
                 PlayerStartingOrder = player.PlayerStartingOrder,
                 StartingCharacter = player.StartingCharacter,
                 ClockworkConfig = player.ClockworkConfig,

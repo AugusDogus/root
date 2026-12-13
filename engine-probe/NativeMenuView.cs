@@ -9,7 +9,7 @@ namespace RootEngineProbe;
 // references and fall back to the landing button if a themed sprite is absent.
 internal sealed class NativeMenuView
 {
-    public enum Style { Primary, Secondary, Row, Quiet }
+    public enum Style { Primary, Secondary, Row, Quiet, Toolbar }
     public static readonly Color Ink = new(.16f, .11f, .08f);
     public static readonly Color Cream = new(1, .97f, .87f);
     private readonly Action<string> onError;
@@ -56,6 +56,9 @@ internal sealed class NativeMenuView
     {
         if (Page != null) { Page.SetActive(false); Object.Destroy(Page); }
         if (Root == null) return;
+        // Root renders its settings shortcut on a separate, high-priority
+        // canvas. A modal backdrop must cover it and block clicks through it.
+        Root.GetComponent<Canvas>().sortingOrder = dialog ? 32000 : 100;
         Page = new GameObject("Six Player Controls");
         var rect = Page.AddComponent<RectTransform>();
         rect.SetParent(Root.transform, false);
@@ -164,8 +167,14 @@ internal sealed class NativeMenuView
     {
         var item = Element(id, x, y, width, height, right);
         var image = item.AddComponent<Image>();
-        image.sprite = sprites.GetValueOrDefault(style == Style.Row ? "S_btn_9sliceBackerOffWhite" : "S_btn_9sliceBacker") ?? buttonPaper;
-        image.type = Image.Type.Sliced;
+        var sprite = style switch
+        {
+            Style.Toolbar => "S_btn_SquareBacker",
+            Style.Row => "S_btn_9sliceBackerOffWhite",
+            _ => "S_btn_9sliceBacker"
+        };
+        image.sprite = sprites.GetValueOrDefault(sprite) ?? buttonPaper;
+        image.type = style == Style.Toolbar ? Image.Type.Simple : Image.Type.Sliced;
         var button = item.AddComponent<Button>();
         button.targetGraphic = image;
         var colors = button.colors;
@@ -174,9 +183,10 @@ internal sealed class NativeMenuView
             Style.Primary => new Color(.92f, .46f, .22f),
             Style.Secondary => new Color(.45f, .42f, .52f),
             Style.Quiet => new Color(.51f, .38f, .27f),
+            Style.Toolbar => Color.white,
             _ => new Color(1, .94f, .79f)
         };
-        colors.highlightedColor = style == Style.Row ? new Color(1, .78f, .46f) : colors.normalColor * 1.18f;
+        colors.highlightedColor = style is Style.Row or Style.Toolbar ? new Color(1, .78f, .46f) : colors.normalColor * 1.18f;
         colors.selectedColor = colors.highlightedColor;
         colors.pressedColor = colors.normalColor * .78f;
         colors.fadeDuration = .07f;

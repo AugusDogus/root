@@ -205,6 +205,9 @@ internal static class NativeUiAuditProbe
     {
         switch (command.GetProperty("op").GetString())
         {
+            case "hud":
+                CaptureHud(output);
+                break;
             case "setup-options":
                 var setup = Object.FindObjectOfType<ConfigureOnlineGamePromptBehaviour>()
                     ?? throw new InvalidOperationException("Open the six-player setup first.");
@@ -327,6 +330,78 @@ internal static class NativeUiAuditProbe
         }
     }
 
+    // This more expensive inventory is opt-in. Record shape, never chat,
+    // cards, Steam names, raw object pointers or the text of private prompts.
+    private static void CaptureHud(string output)
+    {
+        var hud = new
+        {
+            width = Screen.width, height = Screen.height, frame = Time.renderedFrameCount,
+            controls = Object.FindObjectsOfType<Selectable>().Where(control => control.GetComponentInParent<Canvas>() != null)
+                .Select(control => new
+                {
+                    control.name, parent = control.transform.parent?.name,
+                    order = control.GetComponentInParent<Canvas>().sortingOrder,
+                    group = control.transform.parent?.parent?.name, bounds = Button(control)
+                }).ToArray(),
+            labels = Object.FindObjectsOfType<TMPro.TMP_Text>().Where(Visible)
+                .Select(label => new
+                {
+                    label.name, parent = label.transform.parent?.name, group = label.transform.parent?.parent?.name,
+                    label.fontSize, label.isTextTruncated, label.isTextOverflowing, label.textInfo.lineCount,
+                    bounds = Rectangle(label.rectTransform),
+                    container = Rectangle(label.transform.parent?.TryCast<RectTransform>())
+                }).ToArray(),
+            players = Object.FindObjectsOfType<tuber.client.match.ui.PlayerInformationButton>()
+                .Select(info => new
+                {
+                    info.name, info.PromptIndex, parent = info.transform.parent?.name,
+                    seat = SeatFor(info),
+                    bounds = Rectangle(info.transform.TryCast<RectTransform>()),
+                    button = Button(info.GetComponent<Selectable>())
+                }).ToArray(),
+            logs = Object.FindObjectsOfType<tuber.client.match.ui.TuberActionLog>()
+                .Select(log => new
+                {
+                    log.name, bounds = Rectangle(log.transform.TryCast<RectTransform>()),
+                    log.expanded, log.initialized, total = log.gameLogs?.Count,
+                    content = Rectangle(log.logContainer),
+                    bar = Rectangle(log.scrollbar?.transform.TryCast<RectTransform>()),
+                    entries = log.GetComponentsInChildren<tuber.client.match.ui.TuberActionLogEntry>().Length,
+                    layout = log.expanded ? Layout(log) : null,
+                    scrolls = log.GetComponentsInChildren<ScrollRect>().Select(scroll =>
+                        new { viewport = Rectangle(scroll.viewport), content = Rectangle(scroll.content) }).ToArray()
+                }).ToArray(),
+            chats = Object.FindObjectsOfType<lotus.ChatView>()
+                .Select(view => new
+                {
+                    view.name, view.panelCollapsed,
+                    layout = view.panelCollapsed ? null : Layout(view)
+                }).ToArray()
+        };
+        File.WriteAllText(Path.Combine(output, "hud.json"), JsonSerializer.Serialize(hud, JsonOptions));
+    }
+
+    private static int SeatFor(tuber.client.match.ui.PlayerInformationButton info)
+    {
+        var owner = info.parent?.data?.OwningPlayerID?.ToString();
+        return PrivateClient.Active is { } client
+            ? Array.FindIndex(client.Players, player => player.Account == owner) + 1 : 0;
+    }
+
+    private static object[] Layout(Component panel) => panel.GetComponentsInChildren<RectTransform>()
+        .Take(110).Select(item => new
+        {
+            item.name, parent = item.parent?.name, bounds = Rectangle(item),
+            anchorMin = item.anchorMin.ToString(), anchorMax = item.anchorMax.ToString(),
+            size = item.sizeDelta.ToString(), scale = item.localScale.ToString(),
+            position = item.anchoredPosition.ToString(), pivot = item.pivot.ToString(),
+            components = item.GetComponents<Component>().Where(c => c != null).Select(c => c.GetIl2CppType().Name).ToArray()
+        }).ToArray();
+
+    private static bool Visible(TMPro.TMP_Text label) => label.enabled && label.textInfo.characterCount > 0 &&
+        label.canvas != null && !label.canvasRenderer.cull && label.canvasRenderer.GetInheritedAlpha() > .01f;
+
     private static object[] Toolbar()
     {
         var root = GameObject.Find("Root Six Player Menu");
@@ -351,6 +426,8 @@ internal static class NativeUiAuditProbe
     {
         if (button == null) return null;
         var rectangle = button.GetComponent<RectTransform>();
+        // The board also has world-space Selectables on 3D objects.
+        if (rectangle == null) return null;
         var canvas = button.GetComponentInParent<Canvas>();
         var camera = canvas?.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas?.worldCamera;
         var center = RectTransformUtility.WorldToScreenPoint(camera, rectangle.TransformPoint(rectangle.rect.center));
@@ -363,6 +440,7 @@ internal static class NativeUiAuditProbe
         var top = points.Max(p => p.y);
         var hits = new Il2CppSystem.Collections.Generic.List<RaycastResult>();
         EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = center }, hits);
+        var target = hits.Count == 0 ? null : hits[0].gameObject;
         return new
         {
             x = center.x, y = Screen.height - center.y, width = points.Max(p => p.x) - points.Min(p => p.x),
@@ -370,8 +448,8 @@ internal static class NativeUiAuditProbe
             visibleWidth = Math.Max(0, Math.Min(Screen.width, right) - Math.Max(0, left)),
             visibleHeight = Math.Max(0, Math.Min(Screen.height, top) - Math.Max(0, bottom)),
             inside = points.All(p => p.x >= 0 && p.x <= Screen.width && p.y >= 0 && p.y <= Screen.height),
-            reachable = hits.Count > 0 && hits[0].gameObject.transform.IsChildOf(button.transform),
-            topHit = hits.Count > 0 ? hits[0].gameObject.name : null
+            reachable = target != null && target.transform.IsChildOf(button.transform),
+            topHit = target?.name
         };
     }
 }

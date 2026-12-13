@@ -44,9 +44,9 @@ internal sealed class PrivateClient
     public bool ConnectionInterrupted { get; private set; }
     public Action? ConfirmResignation { get; set; }
     public string? Winner { get; private set; }
-    public sealed record Standing(string Faction, int Score, bool Won, bool Dominance);
-    public Standing[] Standings { get; private set; } = Array.Empty<Standing>();
+    public MatchStanding[] Standings { get; private set; } = Array.Empty<MatchStanding>();
     public MatchSetup Setup { get; private set; } = new();
+    public TablePlayer[] Players { get; private set; } = Array.Empty<TablePlayer>();
     public SeatStatus[] Lobby { get; private set; } = Array.Empty<SeatStatus>();
     public int Seat { get; private set; }
     public string DisplayName { get; set; } = "";
@@ -226,9 +226,9 @@ internal sealed class PrivateClient
                 Winner = response.GetProperty("winner").GetString();
                 Lobby = response.TryGetProperty("lobby", out var lobby) ? MatchLobby.Parse(lobby) : Array.Empty<SeatStatus>();
                 if (response.TryGetProperty("setup", out var settings)) Setup = MatchSetup.Parse(settings.GetRawText());
+                Players = TablePlayer.Read(response.GetProperty("roster"), Setup, Players);
                 if (Winner is { } winner)
-                    foreach (var player in response.GetProperty("roster").EnumerateArray())
-                        if (player.GetProperty("account").GetString() == winner) Winner = MatchSetup.FactionName(player.GetProperty("faction").GetInt32());
+                    Winner = Players.FirstOrDefault(player => player.Account == winner)?.FactionName;
                 if (launched == false)
                     Launch(response);
                 foreach (var message in messages.EnumerateArray())
@@ -249,7 +249,7 @@ internal sealed class PrivateClient
                 {
                     // Root's victory scene has only four player slots and leaves
                     // the board. Keep the board and show our six-player standings.
-                    Standings = results.results.Select(entry => new Standing(MatchSetup.FactionName((int)entry.faction), entry.score, entry.didWin, entry.wasDominanceWin)).ToArray();
+                    Standings = MatchStanding.Ordered(results.results.Select(Standing));
                     ReceivedMessages++;
                     continue;
                 }
@@ -277,6 +277,19 @@ internal sealed class PrivateClient
         }
     }
 
+    private static MatchStanding Standing(tuber.canis.messages.GameResultsEntry entry)
+    {
+        MatchStanding.Finish result;
+        if (entry.coalitionFaction != Factions.Invalid)
+            result = new MatchStanding.Finish.Coalition((int)entry.coalitionFaction);
+        else if (entry.wasDominanceWin || entry.dominanceSuit != Suits.Invalid)
+            result = new MatchStanding.Finish.Dominance(entry.dominanceSuit == Suits.Invalid ? "" : entry.dominanceSuit.ToString());
+        else if (entry.showScores)
+            result = new MatchStanding.Finish.Points(entry.score);
+        else result = new MatchStanding.Finish.Unscored();
+        return new MatchStanding((int)entry.faction, entry.didWin, result);
+    }
+
     private async Task<ReceivedResponse> ExchangeWithReceipt(object request)
     {
         var sentAt = Environment.TickCount64;
@@ -297,36 +310,26 @@ internal sealed class PrivateClient
         init.AddOption("matchType", "Live");
         // The board scene and expansion controls are chosen before snapshots arrive.
         // Forward only public settings, never the host's initialization/checkpoint.
-        var setup = response.TryGetProperty("setup", out var settings) ? MatchSetup.Parse(settings.GetRawText()) : null;
-        Setup = setup ?? new();
         var nativeConfiguration = response.TryGetProperty("initialization", out var native) && native.ValueKind == JsonValueKind.Object;
         if (nativeConfiguration) init = NativeClientConfiguration.Parse(native, response.GetProperty("roster"));
-        else if (setup is not null) NativeMatchSetup.Apply(init, setup);
+        else NativeMatchSetup.Apply(init, Setup);
         var seat = response.GetProperty("seat").GetInt32();
         Seat = seat + 1;
         var index = 0;
-        foreach (var player in response.GetProperty("roster").EnumerateArray())
+        foreach (var player in Players)
         {
-            var id = new AccountID(player.GetProperty("account").GetString());
+            var id = new AccountID(player.Account);
             if (index == seat)
             {
                 account = id;
                 localAccount = new dwd.core.account.SerializableAccount
                 {
-                    AccountID = id, Username = player.GetProperty("name").GetString(),
+                    AccountID = id, Username = player.Name,
                     Attributes = new Canis.attributes.SerializableAttributes()
                 };
             }
-            var factionValue = player.GetProperty("faction").GetInt32();
-            if (Enum.IsDefined(typeof(Factions), factionValue) == false)
-                throw new InvalidDataException("Host roster contains an unknown faction.");
             if (!nativeConfiguration)
-                init.AddTuberPlayer(setup is not null ? NativeMatchSetup.Player(player.GetProperty("name").GetString() ?? "Player", id, index, setup) : new TuberPlayerMatchInitData(player.GetProperty("name").GetString(), id)
-                {
-                    Faction = (Factions)factionValue,
-                    StartingCharacter = VagabondCharacters.Unknown,
-                    PlayerStartingOrder = index
-                });
+                init.AddTuberPlayer(NativeMatchSetup.Player(player.Name, id, index, Setup));
             index++;
         }
         if (index != 6 || account is null) throw new InvalidDataException("Host did not return a six-seat roster with our seat.");

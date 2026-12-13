@@ -243,7 +243,13 @@ internal sealed class NativeMenu
     {
         if (!playing) { LobbyToolbar(); return; }
         Begin(false, "playing");
-        if (matchMenu is { } controls) View.Button("Match", -441, 13, 164, 54, controls.Show, right: true);
+        if (matchMenu is { } controls)
+        {
+            // Same dimensions, spacing and right edge as Root's four HUD
+            // buttons. Leave the selection ribbon and card animations clear.
+            View.ActionArea("Match", -319, 9, 59, 59, controls.Show, Style.Toolbar, right: true);
+            View.Icon("S_icon_PlayerIcon", -311, 17, 43, right: true);
+        }
         UpdateToolbarVisibility();
     }
 

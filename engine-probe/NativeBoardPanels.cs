@@ -113,11 +113,13 @@ internal sealed class NativeBoardPanels
 
     private void FollowChatAnimation()
     {
-        if (panel == null || canvas == null || canvas.rect.width <= 0) return;
+        if (panel == null || canvas == null) return;
+        var width = canvas.rect.width;
+        if (width <= 0) return;
         // The animator owns sizeDelta (417 x 576) and position. Widen to
         // match the log, then move the extra width offscreen with the native
         // slide, so even an ultrawide board has no remnant at the right edge.
-        var extra = 93f / canvas.rect.width;
+        var extra = 93f / width;
         var progress = Mathf.InverseLerp(-22f, 450f, panel.anchoredPosition.x);
         var right = 1 + extra * progress;
         var min = new Vector2(right - extra, .897f);

@@ -84,7 +84,10 @@ class Playtest:
         self.records = []
         session.start()
         self.wait('home', 240)
-        session.assert_launcher_exited()
+        if session.steam_wrapper:
+            assert session.launcher.poll() is None, 'Steam wrapper exited before reaching the menu'
+        else:
+            session.assert_launcher_exited()
         self.window = NativeWindow(session.lab)
         self.window.command('theme')
 
@@ -191,6 +194,84 @@ class Playtest:
                 self.measure(screen + '-' + size)
                 self.window.click_menu('Back')
                 self.wait('home')
+
+    def controller(self, checkpoint):
+        def press(button, *, screen=None, focus=None):
+            self.window.controller_button(button)
+            if screen:
+                self.wait(screen)
+            if focus:
+                actual = self.window.command('capture')['menuFocus']
+                assert actual == focus, f'{button} expected focus on {focus}, found {actual}'
+
+        self.resize(1024, 768)
+        self.window.pointer(512, 8)
+        press('DPadDown', focus='Host a game')
+        press('LeftStickDown', focus='Join friends')
+        self.measure('pad-home')
+        press('Action1', screen='join', focus='Steam friends')
+        self.measure('pad-join')
+        press('Action1', screen='overlay-help', focus='Back')
+        self.measure('pad-overlay-help')
+        press('Action2', screen='join')
+        press('Action2', screen='home', focus='Join friends')
+        press('DPadUp', focus='Host a game')
+        press('Action1', screen='setup')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsReset')
+        self.window.pointer(512, 8)
+        press('View', screen='lineup', focus='Cancel')
+        press('DPadUp', focus='Fill open seats with AI')
+        press('DPadUp', focus='Switch 6')
+        press('Action1', focus='Switch 6')
+        press('DPadRight', focus='Keep 6')
+        press('Action1', focus='Unlock 6')
+        self.measure('pad-lineup')
+        press('Action2', screen='setup')
+        assert all(slot['controller'] == 'Human' for slot in self.window.state()['setup']['slots'])
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsBack')
+        self.wait('home')
+        self.resize(1280, 720)
+        self.window.click_menu('Resume a game')
+        self.wait('saves')
+        open_fixture(self.window, checkpoint)
+        self.enter_board()
+        self.window.pointer(640, 8)
+        press('View', screen='match', focus='Inspect 1')
+        for seat in range(2, 7):
+            press('DPadDown', focus=f'Inspect {seat}')
+        self.measure('pad-sixth-seat')
+        press('DPadDown', focus='Resign')
+        press('Action1', screen='confirm', focus='Cancel')
+        self.measure('pad-confirm')
+        press('DPadRight', focus='Confirm')
+        press('Action2', screen='match', focus='Resign')
+        press('Action1', screen='confirm', focus='Cancel')
+        press('Action2', screen='match', focus='Resign')
+        press('Action2', screen='playing')
+        self.window.click_menu('Match')
+        self.wait('match')
+        assert self.window.command('capture')['menuFocus'] is None, 'Mouse did not take over'
+        self.window.click_menu('Back to game')
+        self.keyboard()
+
+    def keyboard(self):
+        self.wait('playing')
+        self.window.menu_key('F6')
+        self.wait('match')
+        self.window.menu_key('Down')
+        assert self.window.command('capture')['menuFocus'] == 'Inspect 2', 'Keyboard skipped a seat'
+        self.window.menu_key('Escape')
+        state = self.window.command('capture')
+        if state['settingsOpen'] or state['matchControls'] != ['Match']:
+            self.window.capture(self.directory / 'keyboard-back.png')
+            raise AssertionError(f"Back did not return to the board. Settings open: {state['settingsOpen']}, "
+                                 f"private controls: {len(state['matchControls'])}")
+        self.wait('playing')
+        # The same key belongs to Root again after the private menu closes.
+        self.window.menu_key('Escape')
+        self.log.wait('Root settings shortcut', lambda: self.window.state()['settingsOpen'], timeout=20)
+        self.window.menu_key('Escape')
+        self.wait('playing')
 
     def setup(self):
         def setup_controls(state):
@@ -354,14 +435,15 @@ class Playtest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk', 'profile'])
+    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk', 'profile', 'controller'])
     parser.add_argument('--fixture', type=Path, help='Resume a disposable copy for a board journey')
     args = parser.parse_args()
-    if (args.journey in ('talk', 'profile')) != (args.fixture is not None):
-        parser.error('The talk and profile journeys require --fixture. Other journeys start from home.')
+    if (args.journey in ('talk', 'profile', 'controller')) != (args.fixture is not None):
+        parser.error('The talk, controller and profile journeys require --fixture. Other journeys start from home.')
     require_test_budget()
     os.umask(0o077)
-    with online_session(PROJECT / '.lab/native-session-probe', communications=args.journey == 'talk') as session:
+    with online_session(PROJECT / '.lab/native-session-probe', communications=args.journey == 'talk',
+                        steam_wrapper=args.journey == 'controller') as session:
         playtest = Playtest(session)
         if args.journey == 'menus':
             playtest.menus()
@@ -371,6 +453,10 @@ def main():
             playtest.setup()
         elif args.journey == 'lineup':
             playtest.lineup()
+        elif args.journey == 'controller':
+            with fixture_save(session.lab, args.fixture, untimed=True) as target:
+                playtest.controller(target)
+            assert session.launcher.poll() is None, 'Steam wrapper exited while the board was open'
         elif args.journey == 'talk':
             from board_playtest import talk
             with fixture_save(session.lab, args.fixture, untimed=True) as target:

@@ -1,6 +1,20 @@
 """Seeded legal-action policy for exercising the six-faction match."""
 
 
+def target_prompt(item):
+    return (item.get('targetPrompt') or {}).get('id') or ''
+
+
+def prompt_id(selection):
+    # The Protector hireling puts its prompt on the target, with no
+    # selection-level prompt. Keep these distinct in progress reports.
+    value = selection['value']
+    if prompt := (value.get('prompt') or {}).get('id'):
+        return prompt
+    return next((prompt for items in value.get('targetMap', {}).values()
+                 for item in items if (prompt := target_prompt(item))), selection['name'])
+
+
 def disabled_buttons(buttons):
     # CoreAttributes.Disabled is serialized as attribute 500041. Keep the
     # original indexes because they are used in the native response.
@@ -12,7 +26,7 @@ def cancel_destination(selection):
     if selection['name'] != 'SelectionWithTargetsRequired':
         return None
     value = selection['value']
-    if (value['prompt']['id'] != 'tuber.canis.actions.MovePieces.SelectDestination' or
+    if (prompt_id(selection) != 'tuber.canis.actions.MovePieces.SelectDestination' or
             value['forced'] or not value.get('ignoreFirst') or len(value['targetMap']) != 1):
         return None
     # Native movement offers the selected clearing as its response key.
@@ -33,7 +47,7 @@ def choose_undo(selection):
         return None
     value = selection['value']
     for source, information in value['targetMap'].items():
-        if not any(item.get('targetPrompt', {}).get('id') == 'undoAbility.prompt' for item in information):
+        if not any(target_prompt(item) == 'undoAbility.prompt' for item in information):
             continue
         if all(item['name'] == 'EntityListTargetInformation' and not item.get('forced', False)
                and not item['validTargets'] for item in information):
@@ -51,7 +65,7 @@ def choose(selection, rng, undo_ids):
     if name == 'ArchetypeCustomChoiceRequired':
         disabled = disabled_buttons(value['buttons'])
         available = [index for index in range(len(value['buttons'])) if index not in disabled]
-        prompt = value['prompt']['id']
+        prompt = prompt_id(selection)
         if not value['forced'] and (not available or (prompt.endswith('.BuyRiverfolkServices') and rng.randrange(4) == 0)):
             return {**request, 'op': 'custom', 'choice': None}
         if not available:
@@ -63,9 +77,9 @@ def choose(selection, rng, undo_ids):
         return {**request, 'op': 'custom', 'choice': value['min']}
     if name != 'SelectionWithTargetsRequired':
         raise ValueError(f'Unsupported selection: {name}')
-    prompt = value['prompt']['id']
+    prompt = prompt_id(selection)
     for source, information in value['targetMap'].items():
-        if any(item.get('targetPrompt', {}).get('id') == 'undoAbility.prompt' for item in information):
+        if any(target_prompt(item) == 'undoAbility.prompt' for item in information):
             undo_ids.add(source)
     # Sway auto-selects the source but still permits finishing the phase.
     # Root lists ministers even with no eligible cards. A failed reveal
@@ -81,7 +95,7 @@ def choose(selection, rng, undo_ids):
         return {**request, 'op': 'pass'}
     candidates = []
     for source, information in value['targetMap'].items():
-        if any(item.get('targetPrompt', {}).get('id') == 'undoAbility.prompt' or 'Undo' in item.get('overrideKind', '') for item in information):
+        if any(target_prompt(item) == 'undoAbility.prompt' or 'Undo' in (item.get('overrideKind') or '') for item in information):
             continue
         targets = []
         actionable = True
@@ -97,7 +111,12 @@ def choose(selection, rng, undo_ids):
                 count = min(item['numberToSelect'], len(valid))
                 if count < 0:
                     raise ValueError(f'Negative selection count: {item}')
-                if not item.get('forced', False) and count < item.get('minimumToSelect', 0):
+                # A required hireling ability can have no legal destination.
+                # Root still requires the ability's source and an empty
+                # optional target. Passing the entire selection is illegal.
+                acknowledge = (value['forced'] and not valid and
+                               target_prompt(item) == 'prompts.hirelings.forced.move.unavailable')
+                if not item.get('forced', False) and count < item.get('minimumToSelect', 0) and not acknowledge:
                     actionable = False
                     break
                 targets.append({'kind': 'entities', 'values': rng.sample(valid, count)})
@@ -122,7 +141,7 @@ def choose(selection, rng, undo_ids):
                 raise ValueError(f'Unsupported target: {kind}')
         if not actionable:
             continue
-        label = ' '.join(item.get('targetPrompt', {}).get('id', '') for item in information)
+        label = ' '.join(target_prompt(item) for item in information)
         priority = 2 if 'BattleAbility' in label else 1
         candidates.append((priority, {**request, 'op': 'targets', 'source': source, 'targets': targets}))
     if candidates:

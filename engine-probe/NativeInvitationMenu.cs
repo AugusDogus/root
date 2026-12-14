@@ -71,7 +71,7 @@ internal sealed class NativeInvitationMenu
         View.Text("The previous invitation will stop working. You can then invite a different friend.",
             315, 347, 650, 108, 25);
         View.Button("Cancel", 279, 494, 334, 66, () => Choose(seat));
-        View.Button("Confirm", 667, 494, 334, 66, () =>
+        View.Button("Reassign", 667, 494, 334, 66, () =>
         {
             if (!table.Release(seat))
                 menu.Notice("Seat still in use", "Wait for the player to disconnect and any pending move to finish, then try again.");
@@ -83,7 +83,7 @@ internal sealed class NativeInvitationMenu
                 menu.Dialog("releasing", "Reassigning seat", 796, 255, 545, "S_icon_FriendInvSent");
                 View.Text("Clearing the previous invitation…", 301, 366, 678, 100, 27);
             }
-        }, Style.Primary);
+        }, Style.Danger, id: "Confirm");
     }
 
     private void Friends(int seat, SteamFriend[] people, int offset)

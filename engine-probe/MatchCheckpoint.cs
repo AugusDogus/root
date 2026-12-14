@@ -10,22 +10,20 @@ namespace RootEngineProbe;
 // keeps it private. Seat credentials are deliberately regenerated on restart.
 internal static class MatchCheckpoint
 {
-    private sealed record Document(int Version, string Build, JsonElement Initialization, string?[] CompletionMessages, ChatEntry[]? Chat = null, SavedTurnTimer[]? Timers = null);
-
     public static HostedMatch Load(string path)
     {
-        Document? document;
+        CheckpointDocument? document;
         using (var file = File.OpenRead(path))
         {
             if (file.Length > SavedMatch.MaximumBytes)
                 throw new InvalidDataException("Checkpoint exceeds 64 MiB. The file was not changed.");
-            document = JsonSerializer.Deserialize<Document>(file);
+            document = JsonSerializer.Deserialize<CheckpointDocument>(file);
         }
         if (document is null || !SavedMatch.Compatible(document.Version, document.Build) ||
-            document.Initialization.ValueKind != JsonValueKind.Object || document.CompletionMessages?.Length != 6)
+            string.IsNullOrEmpty(document.Initialization) || document.CompletionMessages?.Length != 6)
             throw new InvalidDataException("Checkpoint format or game build is incompatible. The file was not changed.");
         dwd.core.data.ReflectionTypeInitializer.Initialize();
-        var init = JSON.Deserialize<TuberMatchInitData>(document.Initialization.GetRawText());
+        var init = JSON.Deserialize<TuberMatchInitData>(document.Initialization);
         if (init.TuberPlayers?.Count != 6 || init.gameState is null || init.saveData is null ||
             Enumerable.Range(0, 6).Select(seat => init.TuberPlayers[seat].accountID.ToString()).Distinct().Count() != 6)
             throw new InvalidDataException("Checkpoint lacks a complete six-seat native state. The file was not changed.");
@@ -90,9 +88,8 @@ internal static class MatchCheckpoint
         init.gameState = state;
         init.saveData = host.Match.SaveData;
         init.currentTurnPlayer = host.Match.ActiveAccountID;
-        using var native = JsonDocument.Parse(JSON.ToJSON(init, false));
-        // Older mods cannot restore stable seats while factions are still being drafted.
-        var checkpoint = new Document(4, SavedMatch.GameBuild, native.RootElement, host.CompletionMessages, host.Chat.Messages, host.Timers.Capture(host));
-        SavedMatch.WriteCheckpoint(path, file => JsonSerializer.Serialize(file, checkpoint));
+        var native = JSON.ToJSON(init, false);
+        SavedMatch.WriteCheckpoint(path, file => CheckpointDocument.Write(file, native, host.CompletionMessages,
+            host.Chat.Messages, host.Timers.Capture(host)));
     }
 }

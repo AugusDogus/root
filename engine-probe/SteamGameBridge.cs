@@ -12,12 +12,14 @@ internal sealed class SteamGameBridge : IDisposable
     private SteamGuest? transport;
     private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
     public bool Interrupted { get; private set; }
-    public bool Recovered { get; private set; }
+    public int Recoveries { get; private set; }
+    public bool LoseAcknowledgement { get; }
     private bool sawReconnecting;
     public PrivateClient Client { get; }
     public SteamGameBridge(string configFile)
     {
         using var config = JsonDocument.Parse(File.ReadAllText(configFile));
+        LoseAcknowledgement = config.RootElement.TryGetProperty("loseAcknowledgement", out var loss) && loss.GetBoolean();
         var tokens = config.RootElement.GetProperty("tokens").Deserialize<string[]>() ?? throw new InvalidDataException("Missing test seats.");
         api = new();
         try { host = new(api, config.RootElement.GetProperty("port").GetInt32(), tokens); }
@@ -36,7 +38,7 @@ internal sealed class SteamGameBridge : IDisposable
     {
         host.Tick(); guest.Tick();
         if (guest.Reconnecting) { sawReconnecting = true; Client.DiscardQueuedMoves(); }
-        else if (sawReconnecting) Recovered = true;
+        else if (sawReconnecting) { Recoveries++; sawReconnecting = false; }
     }
     public void Dispose() { Client.Stop(); guest.Dispose(); host.Dispose(); api.Dispose(); }
 }

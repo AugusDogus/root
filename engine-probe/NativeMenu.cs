@@ -15,6 +15,8 @@ internal sealed class NativeMenu
     private readonly string lab;
     private readonly bool playerLaunch = Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1";
     private readonly NativeModalScopes modals = new();
+    private readonly NativeMenuNavigation navigation = new();
+    private GameObject? navigationHint;
     private readonly Action<string?, MatchSetup, string?> startHost;
     private readonly NativeOnlineSetupFlow setupMenu;
     private LandingPromptBehaviour? landing;
@@ -24,7 +26,8 @@ internal sealed class NativeMenu
     private MatchSetup hostedSetup = new();
     private NativeInvitationMenu? invitations;
     private bool inviteVisible;
-    private readonly Func<bool?> overlayEnabled;
+    private readonly Func<SteamInvitations?> steam;
+    private (string Screen, int Activations, float Deadline, Action Back)? openingOverlay;
     internal NativeMenuView View { get; }
     private readonly NativeSaveMenu saves;
     private bool playing;
@@ -89,15 +92,15 @@ internal sealed class NativeMenu
     {
         Destroy(); Screen = ""; landing = null; chat = null; lobby = null; matchMenu = null;
         playing = false; hosting = false; waitingForPlayers = false; failure = null; nextFind = 0;
-        reportedInteractive = null;
+        reportedInteractive = null; openingOverlay = null;
         invitations = null; inviteVisible = false;
     }
     public void InviteSeat(int seat) => invitations?.Choose(seat);
 
-    public NativeMenu(string lab, Action<string?, MatchSetup, string?> startHost, Func<bool?> overlayEnabled)
+    public NativeMenu(string lab, Action<string?, MatchSetup, string?> startHost, Func<SteamInvitations?> steam)
     {
         this.lab = lab; this.startHost = startHost;
-        this.overlayEnabled = overlayEnabled;
+        this.steam = steam;
         View = new NativeMenuView(error => Error(error));
         saves = new NativeSaveMenu(this, Path.GetFullPath(Path.Combine(lab, "..")), name => Host(name));
         setupMenu = new(result => Host(null, initialization: Canis.json.JSON.ToJSON(result, false)), ShowLanding);
@@ -107,23 +110,30 @@ internal sealed class NativeMenu
     public void Update(float now)
     {
         matchMenu?.Update(now);
-        chat?.Update(playing);
+        using (NativeFrameProfile.Active?.Measure("chat"))
+            chat?.Update(playing);
         setupMenu.Update();
         saves.Update();
         UpdateToolbarVisibility();
-        ReportReadiness(now);
+        if (openingOverlay is { } request && (request.Screen != Screen || steam()?.OverlayActivations != request.Activations))
+            openingOverlay = null;
+        if (openingOverlay is { } waiting && Time.realtimeSinceStartup >= waiting.Deadline)
+            OverlayHelp(waiting.Back);
+        using (NativeFrameProfile.Active?.Measure("menu input"))
+            if (View.Page is { } page && openingOverlay is null && steam()?.OverlayActive != true)
+                navigation.Update(Screen, page, playerLaunch ? null : NativeUiAuditProbe.TakeController());
+        if (Screen == "home" && navigationHint != null && navigationHint.activeSelf != navigation.Focused)
+            navigationHint.SetActive(navigation.Focused);
+        using (NativeFrameProfile.Active?.Measure("lab readiness"))
+            ReportReadiness(now);
         if (View.Root != null || now < nextFind) return;
         nextFind = now + .25f;
         // Dismissing a native lobby starts its close animation. Its header,
         // hit targets and character scene can remain live for several frames.
         if (Object.FindObjectOfType<WaitingForPlayersPromptBehaviour>() != null ||
             Object.FindObjectOfType<ConfigureGameScenePromptBehaviour>() != null) return;
-        landing = Object.FindObjectOfType<LandingPromptBehaviour>();
+        landing = ReadyLanding();
         if (landing == null) return;
-        // The prompt can exist several frames before its background has
-        // loaded. Use the same scene readiness check as Root's opening animation.
-        if (landing.Prompt?.SceneLoaded != true || landing.GetComponent<LandingPromptAnims>() is { } animations &&
-            !animations.sceneLoaded(animations.requiredScene)) return;
         var source = landing.navigationButtons.FirstOrDefault(button => button.GetComponentInChildren<TMP_Text>(true) != null);
         if (source == null) return;
         var label = source.GetComponentInChildren<TMP_Text>(true);
@@ -142,6 +152,17 @@ internal sealed class NativeMenu
             { Debug.LogWarning($"Could not signal menu readiness to the launcher: {issue.Message}"); }
         }
         if (failure is { } error) Error(error);
+    }
+
+    // The prompt can exist several frames before its background has
+    // loaded. Use the same scene readiness check as Root's opening animation.
+    internal static LandingPromptBehaviour? ReadyLanding()
+    {
+        var menu = Object.FindObjectOfType<LandingPromptBehaviour>();
+        if (menu == null || menu.Prompt?.SceneLoaded != true ||
+            menu.GetComponent<LandingPromptAnims>() is { } animations && !animations.sceneLoaded(animations.requiredScene))
+            return null;
+        return menu;
     }
 
     private void ReportReadiness(float now)
@@ -177,6 +198,13 @@ internal sealed class NativeMenu
         View.Button("Quit game", 30, 707, 240, 62, Application.Quit, Style.Quiet);
         View.Button("Get updates", -302, 707, 272, 62, () => Application.OpenURL("https://github.com/AugusDogus/root/releases"),
             Style.Quiet, right: true);
+        var hint = View.Art("S_frm_Dialog_Header", 298, 705, 652, 66, new Color(.2f, .14f, .09f, .94f));
+        var label = View.Text("View or F6 opens Lineup, Invite friends and Match.", 315, 708, 618, 58,
+            23, face: Face.Bold, color: Cream);
+        label.transform.SetParent(hint.transform, false);
+        label.rectTransform.anchoredPosition = new Vector2(17, -3);
+        navigationHint = hint.gameObject;
+        navigationHint.SetActive(false);
     }
 
     private void ShowSetup()
@@ -221,7 +249,33 @@ internal sealed class NativeMenu
         View.Text("Waiting for a Steam invitation", 308, 298, 664, 55, 30, face: Face.Bold);
         View.Text("Ask the host to invite you, then select Join in Steam.\nLeave Root open so it can take you to your seat.",
             305, 365, 670, 108, 26);
-        View.Button("Back", 475, 518, 330, 65, Home);
+        View.Button("Steam friends", 305, 518, 325, 65, () => OpenFriends(Waiting), Style.Primary);
+        View.Button("Back", 650, 518, 325, 65, Home);
+    }
+
+    internal void OpenFriends(Action back)
+    {
+        if (openingOverlay is not null) return;
+        if (playerLaunch && steam() is { } friends)
+        {
+            var before = friends.OverlayActivations;
+            if (friends.RequestFriendsOverlay())
+            {
+                openingOverlay = (Screen, before, Time.realtimeSinceStartup + 5, back);
+                return;
+            }
+        }
+        OverlayHelp(back);
+    }
+
+    private void OverlayHelp(Action back)
+    {
+        openingOverlay = null;
+        Dialog("overlay-help", "Steam friends", 880, 145, 655, "S_icon_FriendInvInc");
+        View.Text("The Steam overlay didn’t open.", 260, 267, 760, 58, 31, face: Face.Bold);
+        View.Text("Keep Root open and switch to Steam. Open Friends & Chat to find your invitation.\n\nFor the overlay, enable it in Steam and open Root Six Player from your Steam Library.",
+            274, 334, 732, 178, 25);
+        View.Button("Back", 466, 545, 348, 63, back);
     }
 
     public void Connecting(string title, string detail, Action? returnHome = null)
@@ -305,7 +359,8 @@ internal sealed class NativeMenu
         View.Button("Copy diagnostics", x, y, 360, 55, () =>
         {
             var report = SupportDiagnostics.Create(Application.platform.ToString(),
-                Application.version, Application.unityVersion, UnityEngine.Screen.width, UnityEngine.Screen.height, playing, hosting, Screen, overlayEnabled());
+                Application.version, Application.unityVersion, UnityEngine.Screen.width, UnityEngine.Screen.height, playing, hosting, Screen,
+                steam()?.OverlayEnabled, steam()?.OverlayActivations > 0);
             GUIUtility.systemCopyBuffer = report;
             if (!playerLaunch)
                 File.WriteAllText(Path.Combine(lab, "diagnostics-copy-verified"), (GUIUtility.systemCopyBuffer == report).ToString());
@@ -318,6 +373,7 @@ internal sealed class NativeMenu
     {
         if (screen == "home") RestoreLanding();
         modals.Invalidate();
+        NativeMenuNavigation.SetModal(dim);
         Screen = screen;
         if (!playerLaunch)
             File.WriteAllText(Path.Combine(lab, "native-menu-screen"), screen);
@@ -330,5 +386,13 @@ internal sealed class NativeMenu
         View.Panel(heading, width, top, bottom, icon);
     }
 
-    public void Destroy() { chat?.Dispose(); lobby?.Dispose(); RestoreLanding(); View.Destroy(); }
+    public void Destroy()
+    {
+        NativeMenuNavigation.SetModal(false);
+        navigation.Reset();
+        chat?.Dispose();
+        lobby?.Dispose();
+        RestoreLanding();
+        View.Destroy();
+    }
 }

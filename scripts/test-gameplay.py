@@ -12,7 +12,7 @@ import sys
 import time
 from recovery_checks import crash_and_resume
 from test_client_support import exchange, stop
-from gameplay_driver import choose, choose_undo, cancel_destination
+from gameplay_driver import choose, choose_undo, cancel_destination, prompt_id
 from gameplay_checks import check_movement_retry, check_private_snapshots, check_victory
 from gameplay_seats import GameplaySeats
 from alliance_actions import AllianceActions
@@ -142,7 +142,7 @@ def main():
                 if step % 100 == 0:
                     privacy_checks.append({'step': step, **check_private_snapshots(endpoint)})
                 seat, selection = active[0]
-                prompt = (seat, selection['value']['prompt']['id'])
+                prompt = (seat, prompt_id(selection))
                 repeated = repeated + 1 if prompt == previous_prompt else 1
                 assert repeated < 20, f'Bot made no progress past {prompt} for 20 decisions'
                 trace.write(json.dumps({'step': step, 'seat': seat + 1, 'selection': selection}) + '\n')
@@ -162,9 +162,9 @@ def main():
                 reply = exchange(endpoint, {**request, 'token': endpoint['tokens'][seat]})
                 trace.write(json.dumps({'request': request, 'response': reply}) + '\n')
                 trace.flush()
-                assert reply == {'ok': True}, (seat + 1, selection['value']['prompt']['id'], request, reply)
+                assert reply == {'ok': True}, (seat + 1, prompt[1], request, reply)
                 decisions[seat + 1] += 1
-                prompts[selection['value']['prompt']['id']] += 1
+                prompts[prompt[1]] += 1
                 if cancel:
                     move, retry = check_movement_retry(endpoint, seat, before, cancel, previous_prompt[1], previous_move)
                     trace.write(json.dumps({'request': move, 'response': retry}) + '\n')

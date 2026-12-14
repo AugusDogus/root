@@ -27,7 +27,7 @@ internal static class SetupProbe
                     var counter = host.Thread.GetCounterForPlayerEntity(host.Match.Players[seat]);
                     if (host.Thread.HasPendingResponse(counter) == false) continue;
                     var selection = host.Thread.GetPlayerPendingResponse(counter).Item2.Selection;
-                    if (seat == 0 && selection.Prompt.ID.EndsWith(".BuyRiverfolkServices"))
+                    if (seat == 0 && selection.Prompt?.ID?.EndsWith(".BuyRiverfolkServices") == true)
                     {
                         if (startedRound && turnSeats.Count == host.PlayerCount)
                         {
@@ -39,7 +39,7 @@ internal static class SetupProbe
                     if (startedRound) turnSeats.Add(seat + 1);
                     File.AppendAllText(traceFile, $"PENDING step {step} seat {seat + 1}: {JSON.ToJSON(selection, false)}\n");
                     var offer = host.GetOffer(seat);
-                    var result = selection.Prompt.ID.EndsWith(".NoActions") ? host.Pass(seat, counter)
+                    var result = selection.Prompt?.ID?.EndsWith(".NoActions") == true ? host.Pass(seat, counter)
                         : offer is { Targets.Length: > 0 }
                         ? host.Choose(seat, counter, offer.Source, offer.Targets[0])
                         : host.Pass(seat, counter);

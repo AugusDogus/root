@@ -65,16 +65,39 @@ def check_invitations(window, lab, wait, capture):
     if not window.command('capture').get('simulatedInvitations'):
         raise RuntimeError('This client lacks the isolated invitation fixture. No contacts were opened.')
 
-    def choose(button, screen, evidence=None):
-        window.click_menu(button)
+    def inspect(screen, evidence=None):
         wait(lambda: (lab / 'client/native-menu-interactive').read_text() == screen,
-             30, name=f'invitation action {button}')
+             30, name=f'invitation screen {screen}')
         if evidence:
             capture(f'invite-{evidence}.png')
         state = window.command('capture')
         assert state['simulatedInvitations'], 'The isolated directory became unavailable'
         assert not (problems := layout_errors(state)), problems
-        return state['matchControls']
+        return state
+
+    def choose(button, screen, evidence=None):
+        window.click_menu(button)
+        return inspect(screen, evidence)['matchControls']
+
+    # Exercise the safety default twice, including returning from Back
+    # with the send button previously focused. Use only the fake directory.
+    inspect('lobby')
+    window.pointer(420, 8)
+    window.controller_button('View')
+    assert inspect('seats')['menuFocus'] == 'Seat 2'
+    window.controller_button('Action1')
+    assert inspect('friends')['menuFocus'] == 'Friend 1'
+    window.controller_button('Action1')
+    assert inspect('confirm-invite', 'pad-cancel')['menuFocus'] == 'Cancel'
+    window.controller_button('DPadRight')
+    assert inspect('confirm-invite')['menuFocus'] == 'Send invitation'
+    window.controller_button('Action2')
+    assert inspect('friends')['menuFocus'] == 'Friend 1'
+    window.controller_button('Action1')
+    assert inspect('confirm-invite')['menuFocus'] == 'Cancel'
+    for screen in ('friends', 'seats', 'lobby'):
+        window.controller_button('Action2')
+        inspect(screen)
 
     controls = choose('Invite friends', 'seats', 'seats')
     assert controls == ['Seat 2', 'Back to lobby'], 'Only one guest seat should accept an invitation'

@@ -1,5 +1,4 @@
 using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 
 namespace RootEngineProbe;
@@ -13,7 +12,7 @@ internal sealed class SteamHost : IDisposable
         public readonly SteamChannel Channel;
         public int? Seat;
         public uint LastId;
-        public Task<byte[]>? Pending;
+        public Task<byte[]?>? Pending;
         public Peer(ulong identity, SteamChannel channel) { Identity = identity; Channel = channel; }
     }
     private readonly SteamNative api;
@@ -24,12 +23,12 @@ internal sealed class SteamHost : IDisposable
     private readonly string[] authorityTokens;
     private readonly Func<ulong, string>? names;
     private readonly Dictionary<uint, Peer> peers = new();
-    private readonly List<(int? Seat, Task<byte[]> Task)> retiring = new();
+    private readonly List<(int? Seat, Task Task)> retiring = new();
     public ulong? Owner(int seat) => seats.Owner(seat);
     public bool HasJoined(int seat) => seats.HasJoined(seat);
     public bool Connected(int seat) => peers.Values.Any(peer => peer.Seat == seat);
-    public bool ReleaseSeat(int seat) => !Connected(seat) &&
-        !retiring.Any(item => item.Seat == seat && !item.Task.IsCompleted) && seats.Release(seat);
+    private bool FinishingRequest(int seat) => retiring.Any(item => item.Seat == seat && !item.Task.IsCompleted);
+    public bool ReleaseSeat(int seat) => !Connected(seat) && !FinishingRequest(seat) && seats.Release(seat);
     public int VirtualPort { get; }
     public ulong Identity => sockets.Self;
     public int AuthenticatedPeers => peers.Values.Count(peer => peer.Seat is not null);
@@ -69,13 +68,16 @@ internal sealed class SteamHost : IDisposable
             {
                 if (info.Remote.Type != 16 || info.Remote.SteamId == 0 || peers.Count >= 5)
                 { Reject(connection); continue; }
-                sockets.AcceptPeer(connection);
+                try { sockets.AcceptPeer(connection); }
+                catch (IOException) { Reject(connection); continue; }
                 AcceptedConnections++;
                 peers.Add(connection, new(info.Remote.SteamId, new(api, connection, SteamFrames.MaxRequest)));
             }
             if (info.State is 4 or 5) Drop(connection);
         }
-        foreach (var (connection, peer) in peers.ToArray())
+        // Connections are added above. On .NET 6, removing a failed peer
+        // during enumeration is safe and needs no per-frame array copy.
+        foreach (var (connection, peer) in peers)
         {
             try { TickPeer(peer); }
             catch (Exception error) when (error is IOException or InvalidDataException or JsonException or InvalidOperationException or FormatException or OverflowException)
@@ -88,8 +90,12 @@ internal sealed class SteamHost : IDisposable
             throw new IOException("Private Steam peer timed out.");
         if (peer.Pending is { IsCompleted: true } task)
         {
-            peer.Channel.Send(peer.LastId, task.GetAwaiter().GetResult());
+            // A missing reply can follow a committed move. Close only this
+            // peer so its recovery path requests a fresh board.
+            var reply = task.GetAwaiter().GetResult();
             peer.Pending = null;
+            if (reply is null) throw new IOException("The private authority did not finish its reply.");
+            peer.Channel.Send(peer.LastId, reply);
         }
         peer.Channel.Flush();
         if (peer.Channel.Receive() is not { } message) return;
@@ -104,7 +110,7 @@ internal sealed class SteamHost : IDisposable
         if (seats.Find(token.GetString(), peer.Identity) is not { } seat ||
             (peer.Seat is { } assigned && assigned != seat) ||
             peers.Values.Any(other => other != peer && other.Seat == seat) ||
-            (peer.Seat is null && op.GetString() != "join"))
+            (peer.Seat is null && (op.GetString() != "join" || FinishingRequest(seat))))
             throw new InvalidDataException("Steam seat authentication failed.");
         if (peer.Seat is null)
         {
@@ -120,7 +126,7 @@ internal sealed class SteamHost : IDisposable
         var body = JsonSerializer.SerializeToUtf8Bytes(forwarded);
         peer.Pending = Task.Run(() => Exchange(body));
     }
-    private byte[] Exchange(byte[] request)
+    private byte[]? Exchange(byte[] request)
     {
         try
         {
@@ -128,7 +134,7 @@ internal sealed class SteamHost : IDisposable
         }
         catch (Exception error) when (error is IOException or InvalidDataException or SocketException or TimeoutException)
         {
-            return Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Native host unavailable or response incomplete. Rejoin to check whether the move was accepted.\"}");
+            return null;
         }
     }
     private void Reject(uint connection) { RejectedPeers++; Drop(connection); }

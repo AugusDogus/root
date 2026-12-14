@@ -101,6 +101,19 @@ class WindowTests(unittest.TestCase):
             self.assertIn('mousedown', arguments)
             self.assertEqual(run.call_args.args[0], ['xdotool', 'mouseup', '1'])
 
+    def test_menu_key_is_bounded_and_released_after_a_failed_frame(self):
+        with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \
+                patch.object(NativeWindow, 'window', return_value='42'), patch('subprocess.run') as run:
+            window = NativeWindow(self.lab)
+            with self.assertRaisesRegex(ValueError, 'Unsupported menu key'):
+                window.menu_key('F4')
+            run.assert_not_called()
+            with patch.object(window, 'frame', side_effect=RuntimeError('render failed')):
+                with self.assertRaisesRegex(RuntimeError, 'render failed'):
+                    window.menu_key('Escape')
+            self.assertEqual(run.call_args_list[0].args[0], ['xdotool', 'windowfocus', '--sync', '42', 'keydown', 'Escape'])
+            self.assertEqual(run.call_args.args[0], ['xdotool', 'keyup', 'Escape'])
+
     def test_always_release_if_a_render_fails(self):
         with patch('native_window.require_test_budget'), patch('native_window.display_environment', return_value={}), \
                 patch.object(NativeWindow, 'pointer'), patch('subprocess.run') as run:

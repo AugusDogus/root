@@ -22,6 +22,14 @@ internal static class NativeUiAuditProbe
     private static Lib.src.match.prompt.prompts.RiverfolkSetPricesPrompt? priceSelection;
     private static int sequence;
     private static string? error;
+    private static InControl.InputDevice? controller;
+
+    public static InControl.InputDevice? TakeController()
+    {
+        var next = controller;
+        controller = null;
+        return next;
+    }
 
     public static void Update(string output)
     {
@@ -70,6 +78,7 @@ internal static class NativeUiAuditProbe
             toolbar = Toolbar(),
             matchControls = buttons.Select(button => button.name).ToArray(),
             menuButtons = buttons.Select(button => new { button.name, bounds = Button(button) }).ToArray(),
+            menuFocus = GameObject.Find("Six Player Focus")?.transform.parent?.name,
             menuLabels = menu?.GetComponentsInChildren<TMPro.TMP_Text>().Select(label => new
             {
                 faction = label.name == "Lineup faction" ? label.text : null,
@@ -204,6 +213,22 @@ internal static class NativeUiAuditProbe
     {
         switch (command.GetProperty("op").GetString())
         {
+            case "controller":
+                var key = command.GetProperty("button").GetString();
+                if (!Enum.TryParse<InControl.InputControlType>(key, out var button) ||
+                    button is not (InControl.InputControlType.Action1 or InControl.InputControlType.Action2 or
+                        InControl.InputControlType.DPadUp or InControl.InputControlType.DPadDown or
+                        InControl.InputControlType.DPadLeft or InControl.InputControlType.DPadRight or
+                        InControl.InputControlType.LeftStickDown or InControl.InputControlType.View))
+                    throw new InvalidDataException("Unknown test controller button.");
+                // A private InControl device exercises native control edges.
+                // Never attach a virtual controller to the desktop or Steam.
+                var pad = new InControl.InputDevice("Six seat test");
+                var control = pad.AddControl(button, button.ToString());
+                control.CommitWithState(true, 1, .016f);
+                if (!control.WasPressed) throw new InvalidOperationException("InControl missed the test button edge.");
+                controller = pad;
+                break;
             case "profile-start": NativeFrameProfile.Start(); break;
             case "profile-stop": NativeFrameProfile.Finish(output); break;
             case "hud":

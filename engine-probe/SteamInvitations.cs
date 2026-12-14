@@ -13,6 +13,14 @@ internal sealed class SteamInvitations : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Count(IntPtr self, int flags);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate ulong FriendId(IntPtr self, int index, int flags);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr Name(IntPtr self, ulong friend);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ActivateOverlay(IntPtr self, [MarshalAs(UnmanagedType.LPUTF8Str)] string dialog);
+    private readonly SteamNative api;
+    private readonly ActivateOverlay? activate;
+    private readonly Il2CppSystem.Action<bool>? overlayCallback;
+    public bool OverlayActive { get; private set; }
+    public int OverlayActivations { get; private set; }
+    public bool OverlayEnabled => api.OverlayEnabled;
     private readonly IntPtr friends;
     private readonly Invite invite;
     private readonly Count count;
@@ -22,6 +30,7 @@ internal sealed class SteamInvitations : IDisposable
 
     public SteamInvitations(SteamNative api, Action<SteamInvitation> accepted, Action<string>? invalid = null)
     {
+        this.api = api;
         if (!Dispatch.Callbacks.ContainsKey(CallbackType.GameRichPresenceJoinRequested) ||
             Dispatch.Callbacks[CallbackType.GameRichPresenceJoinRequested].Count == 0)
             throw new InvalidOperationException("Root has not registered Steam invitation dispatch. Restart the mod after signing into Steam.");
@@ -31,6 +40,15 @@ internal sealed class SteamInvitations : IDisposable
         count = api.Bind<Count>("SteamAPI_ISteamFriends_GetFriendCount");
         friendId = api.Bind<FriendId>("SteamAPI_ISteamFriends_GetFriendByIndex");
         name = api.Bind<Name>("SteamAPI_ISteamFriends_GetFriendPersonaName");
+        if (api.HasExport("SteamAPI_ISteamFriends_ActivateGameOverlay"))
+        {
+            activate = api.Bind<ActivateOverlay>("SteamAPI_ISteamFriends_ActivateGameOverlay");
+            overlayCallback = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<bool>>((Action<bool>)(active =>
+            {
+                OverlayActive = active;
+                if (active) OverlayActivations++;
+            }));
+        }
         callback = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<Friend, string>>(
             (Action<Friend, string>)((sender, text) =>
             {
@@ -41,6 +59,14 @@ internal sealed class SteamInvitations : IDisposable
             })) ?? throw new InvalidOperationException("Steam invitation callback could not be registered.");
         SteamFriends.OnGameRichPresenceJoinRequested = Il2CppSystem.Delegate.Combine(
             SteamFriends.OnGameRichPresenceJoinRequested, callback).Cast<Il2CppSystem.Action<Friend, string>>();
+        if (overlayCallback is not null) SteamFriends.add_OnGameOverlayActivated(overlayCallback);
+    }
+
+    public bool RequestFriendsOverlay()
+    {
+        if (activate is null || overlayCallback is null || !OverlayEnabled) return false;
+        activate(friends, "Friends");
+        return true;
     }
 
     public IEnumerable<(ulong Id, string Name)> Friends()
@@ -59,9 +85,11 @@ internal sealed class SteamInvitations : IDisposable
 
     // Exercise the actual converted IL2CPP delegate without contacting Steam friends.
     internal void SimulateAcceptance(ulong sender, string text) => callback.Invoke(new Friend(sender), text);
+    internal void SimulateOverlay(bool active) => overlayCallback?.Invoke(active);
 
     public void Dispose()
     {
+        if (overlayCallback is not null) SteamFriends.remove_OnGameOverlayActivated(overlayCallback);
         var remaining = Il2CppSystem.Delegate.Remove(SteamFriends.OnGameRichPresenceJoinRequested, callback);
         SteamFriends.OnGameRichPresenceJoinRequested = remaining?.Cast<Il2CppSystem.Action<Friend, string>>();
     }

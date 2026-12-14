@@ -13,8 +13,10 @@ public sealed class SteamworksProbe : MonoBehaviour
     private SteamP2pProbe? p2p;
     private bool p2pPassed;
     private SteamTransportProbe? transport;
+    private SteamRecoveryProbe? recovery;
     private bool transportPassed;
     private bool invitationPassed;
+    private bool overlayCallbackPassed;
     private uint first;
     private uint second;
     private int verified;
@@ -44,6 +46,11 @@ public sealed class SteamworksProbe : MonoBehaviour
                 (first, second) = api.Pair();
                 var count = 0;
                 using var invites = new SteamInvitations(api, _ => count++);
+                invites.SimulateOverlay(true);
+                overlayCallbackPassed = invites.OverlayActive && invites.OverlayActivations == 1;
+                invites.SimulateOverlay(false);
+                if (!overlayCallbackPassed || invites.OverlayActive)
+                    throw new InvalidOperationException("The local Steam overlay callback did not change state.");
                 const ulong identity = 0x0110000100000001;
                 var invitation = new SteamInvitation(identity, 555, 2, new string('a', 32));
                 invites.SimulateAcceptance(identity, "ordinary-root-invitation");
@@ -76,8 +83,15 @@ public sealed class SteamworksProbe : MonoBehaviour
                 p2p ??= new SteamP2pProbe(api);
                 if (!p2pPassed) p2pPassed = p2p.Tick();
                 if (!p2pPassed) return;
-                transport ??= new SteamTransportProbe(api, Path.Combine(BepInEx.Paths.GameRootPath, "..", "steam-config.json"));
-                transportPassed = transport.Tick();
+                if (transport is null && recovery is null)
+                {
+                    var file = Path.Combine(BepInEx.Paths.GameRootPath, "..", "steam-config.json");
+                    using var config = JsonDocument.Parse(File.ReadAllText(file));
+                    if (config.RootElement.TryGetProperty("recoveryRounds", out var rounds))
+                        recovery = new(api, config.RootElement, rounds.GetInt32());
+                    else transport = new(api, file);
+                }
+                transportPassed = recovery?.Tick() ?? transport?.Tick() ?? false;
                 if (transportPassed) Finish("passed", "Local Steam P2P, five-seat transport and simulated invitation callback verified. Cross-account routing and real invitations are not tested.");
             }
         }
@@ -94,12 +108,15 @@ public sealed class SteamworksProbe : MonoBehaviour
             steamInitialized = Steamworks.SteamClient.IsValid,
             loggedOn = Steamworks.SteamClient.IsValid && Steamworks.SteamClient.IsLoggedOn,
             overlayEnabled = api?.OverlayEnabled,
+            simulatedOverlayCallback = overlayCallbackPassed,
             inviteExport = api?.HasExport("SteamAPI_ISteamFriends_InviteUserToGame"),
             listenP2PExport = api?.HasExport("SteamAPI_ISteamNetworkingSockets_CreateListenSocketP2P"),
             connectP2PExport = api?.HasExport("SteamAPI_ISteamNetworkingSockets_ConnectP2P"),
             p2pSelfConnection = p2pPassed, p2pCallbacks = p2p?.CallbackCount,
             invitationCallback = invitationPassed, fiveSeatTransport = transportPassed,
             responses = transport?.CompletedResponses, rejectedPeers = transport?.Rejections,
+            recoveredSnapshots = recovery?.Snapshots,
+            protectedPendingMove = recovery?.ProtectedPendingMove,
             transportCallbacks = transport?.Callbacks, acceptedConnections = transport?.AcceptedConnections,
             guestIncomingCallbacks = transport?.GuestIncomingCallbacks,
             remotePeerTested = false, invitationsSent = 0
@@ -113,6 +130,7 @@ public sealed class SteamworksProbe : MonoBehaviour
     {
         if (api is null) return;
         transport?.Dispose(); transport = null;
+        recovery?.Dispose(); recovery = null;
         p2p?.Dispose();
         p2p = null;
         if (first != 0) api.CloseConnection(first);

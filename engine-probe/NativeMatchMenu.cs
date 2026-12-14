@@ -100,10 +100,11 @@ internal sealed class NativeMatchMenu
             menu.View.Button("Resign", 494, 590, 286, 55, ConfirmResign);
         }
         if (client.GameOver) menu.View.Button("Results", 494, 590, 286, 55, Results);
-        menu.View.Button("Return to menu", 803, 590, 350, 55, () => Confirm("Return to the menu?",
+        menu.View.Button("Return to menu", 803, 590, 350, 55, () => Confirm("Return to the menu?", host is null ? "Leave table" : "Stop hosting",
             host is null ? "You will leave this table. The host can invite you again."
                 : "This stops the match for everyone. Saved moves are kept, but any active turn timer keeps running. Resume later and send new invitations.", returnHome));
-        menu.View.Button("Back to game", 450, 700, 380, 55, menu.ReturnToBoard);
+        menu.View.Button("Steam friends", 246, 700, 380, 55, () => menu.OpenFriends(Show), Style.Quiet);
+        menu.View.Button("Back to game", 654, 700, 380, 55, menu.ReturnToBoard, Style.Primary);
     }
 
     private void Inspect(TablePlayer player)
@@ -129,16 +130,16 @@ internal sealed class NativeMatchMenu
             menu.Error("The host is disconnected. A resignation cannot be confirmed until the host resumes the match.", returnHome: returnHome);
             return;
         }
-        Confirm("Resign from this match?",
-            "Root's AI will take over your faction. This cannot be undone. You can stay to watch the match.", client.Resign);
+        Confirm("Resign from this match?", "Resign",
+            "Root's AI will take over your faction permanently.\nYou can stay to watch and chat.", client.Resign);
     }
 
-    private void Confirm(string title, string detail, Action action)
+    private void Confirm(string title, string actionLabel, string detail, Action action)
     {
-        menu.Dialog("confirm", title, 970, 145, 655, "S_icon_Info");
-        menu.View.Text(detail, 240, 260, 800, 150, 24);
-        menu.View.Button("Cancel", 250, 525, 340, 65, Show);
-        menu.View.Button("Confirm", 690, 525, 340, 65, () => { menu.ReturnToBoard(); action(); });
+        menu.Dialog("confirm", title, 940, 197, 603, "S_icon_Info");
+        menu.View.Text(detail, 240, 305, 800, 137, 27);
+        menu.View.Button("Cancel", 254, 475, 360, 70, Show);
+        menu.View.Button(actionLabel, 666, 475, 360, 70, () => { menu.ReturnToBoard(); action(); }, Style.Danger, id: "Confirm");
     }
 
     private void Results()

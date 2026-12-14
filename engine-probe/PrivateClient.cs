@@ -27,6 +27,8 @@ internal sealed class PrivateClient
     private sealed record ReceivedResponse(JsonElement Body, long SentAt, long ReceivedAt);
     private Task<ReceivedResponse>? pending;
     private TuberCanisMatch? relay;
+    private tuber.client.match.commands.TuberExitMatch? reopening;
+    private float reopenDeadline;
     private int cursor;
     private float nextPoll;
     private bool launched;
@@ -36,6 +38,8 @@ internal sealed class PrivateClient
     private static bool patched;
     public int ReceivedMessages { get; private set; }
     public int Cursor => cursor;
+    public int BoardReopens { get; private set; }
+    public bool ReopeningBoard => reopening is not null || BoardReopens > 0 && relay is null;
     public int AcceptedChoices { get; private set; }
     public SelectionOffer? Offer { get; private set; }
     public string? Notice { get; set; }
@@ -74,6 +78,8 @@ internal sealed class PrivateClient
     public void LobbyCommand(string op, Dictionary<string, string>? metadata) => outgoing.Enqueue(new { op, token, metadata });
     public void ReleaseLobbySeat(int seat) => outgoing.Enqueue(new { op = "lobby-release", token, target = seat - 1 });
     public void Ready(bool ready) => outgoing.Enqueue(new { op = "ready", token, ready });
+    private void RefreshSeat() => outgoing.Enqueue(RecoveringConnection.Join(token, launched ? cursor : null));
+
     public void Resign()
     {
         if (Watching) return;
@@ -84,7 +90,7 @@ internal sealed class PrivateClient
         }
         Transitioning = true;
         outgoing.Enqueue(new { op = "resign", token });
-        outgoing.Enqueue(new { op = "join", token });
+        RefreshSeat();
     }
     public void DiscardQueuedMoves()
     {
@@ -102,10 +108,9 @@ internal sealed class PrivateClient
         if (pending is { } abandoned) _ = abandoned.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
         pending = null;
         DiscardQueuedMoves();
-        incoming.Clear();
         chatVersion = -1;
         exchange = transport;
-        outgoing.Enqueue(new { op = "join", token });
+        RefreshSeat();
     }
 
     public void Stop()
@@ -164,11 +169,34 @@ internal sealed class PrivateClient
 
     public void Update(float now)
     {
+        if (reopening is { } exit)
+        {
+            if (now > reopenDeadline)
+                throw new IOException("Root could not reopen your board. Return to the menu and rejoin your seat. The game is still on the host.");
+            if (!exit.Completed || NativeMenu.ReadyLanding() == null) return;
+            reopening = null;
+            launched = false;
+            relay = null;
+        }
         if (pending is { IsCompleted: true })
         {
             var received = pending.GetAwaiter().GetResult();
-            ConnectionInterrupted = false;
             var response = received.Body;
+            // A long absence can outlive the bounded event history. Root
+            // doesn't redraw a loaded board from a second initial snapshot.
+            // Leave only the local playmat and consume this reply on a fresh
+            // one. Keep the Steam connection, seat and host running.
+            if (launched && relay != null && response.TryGetProperty("reset", out var full) && full.GetBoolean() &&
+                response.GetProperty("next").GetInt32() != cursor)
+            {
+                DiscardQueuedMoves();
+                BoardReopens++;
+                reopenDeadline = now + 90;
+                reopening = new(false);
+                dwd.core.commands.CommandExecutor.Get().Execute(reopening);
+                return;
+            }
+            ConnectionInterrupted = false;
             pending = null;
             if (response.TryGetProperty("serverTime", out var clock) && clock.TryGetInt64(out var milliseconds))
                 hostClock.Observe(milliseconds, received.SentAt, received.ReceivedAt);
@@ -186,7 +214,7 @@ internal sealed class PrivateClient
                 {
                     LobbyRejected?.Invoke();
                     outgoing.Clear();
-                    outgoing.Enqueue(new { op = "join", token });
+                    RefreshSeat();
                     return;
                 }
                 if (PendingLobby is not null && code is "FactionUnavailable" or "PlayersMissing" or "HostOnly" or "LobbyNotStarted")
@@ -200,7 +228,7 @@ internal sealed class PrivateClient
                         _ => "The game is still in the lobby. Wait for the host to start."
                     };
                     outgoing.Clear();
-                    outgoing.Enqueue(new { op = "join", token });
+                    RefreshSeat();
                     return;
                 }
                 if (code is "Unauthorized" or "BotSeat") throw new InvalidDataException("This seat invitation is no longer valid. Ask the host for a new invitation.");
@@ -219,7 +247,7 @@ internal sealed class PrivateClient
                     _ => "The host could not accept that choice. The turn or available choices may have changed."
                 };
                 Notice = detail + " The board will refresh so you can check the current turn. If this blocks play, keep the save and report the action.";
-                outgoing.Enqueue(new { op = "join", token });
+                RefreshSeat();
                 return;
             }
             if (response.TryGetProperty("chat", out var chat) && chat.ValueKind != JsonValueKind.Null)
@@ -448,6 +476,6 @@ internal sealed class PrivateClient
         Log.LogWarning($"Unsupported private action: {kind}");
         Notice = "This action is not supported by this release yet. No move was sent. The board will refresh. If this blocks your turn, keep the save and report which action you selected.";
         outgoing.Clear();
-        outgoing.Enqueue(new { op = "join", token });
+        RefreshSeat();
     }
 }

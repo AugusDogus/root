@@ -13,7 +13,8 @@ internal sealed class RecoveringConnection : IMatchConnection
 {
     private readonly Func<IMatchConnection> connect;
     private readonly Func<double> now;
-    private readonly object join;
+    private readonly string token;
+    private int? cursor;
     private IMatchConnection? connection;
     private Task<JsonElement>? response;
     private TaskCompletionSource<JsonElement>? pending;
@@ -25,9 +26,15 @@ internal sealed class RecoveringConnection : IMatchConnection
     public RecoveringConnection(Func<IMatchConnection> connect, Func<double> now, string token)
     {
         this.connect = connect; this.now = now;
-        join = new { op = "join", token };
+        this.token = token;
         connection = connect();
     }
+
+    // Root consumes a snapshot when creating a board. A running board
+    // needs the seat's missing native events, including piece movements.
+    public static object Join(string token, int? after) => after is int cursor
+        ? new { op = "join", token, resumeAfter = cursor }
+        : new { op = "join", token };
     public Task<JsonElement> Exchange(object request)
     {
         if (stopped) return Task.FromException<JsonElement>(new IOException("Connection stopped. Rejoin your saved seat from the match menu."));
@@ -45,14 +52,20 @@ internal sealed class RecoveringConnection : IMatchConnection
         if (stopped) return;
         try
         {
-            if (connection is null && now() >= retryAt)
+            // An idle socket can close between polls. Wait for the caller
+            // that will consume the snapshot before starting its join.
+            if (connection is null && pending is not null && now() >= retryAt)
             {
                 connection = connect();
-                response = connection.Exchange(join);
+                response = connection.Exchange(Join(token, cursor));
             }
             connection?.Tick();
             if (response is not { IsCompleted: true } reply) return;
             var result = reply.GetAwaiter().GetResult();
+            if (result.TryGetProperty("messages", out var messages) && messages.ValueKind == JsonValueKind.Array &&
+                result.TryGetProperty("next", out var next) && next.ValueKind == JsonValueKind.Number &&
+                next.TryGetInt32(out var after) && after >= 0)
+                cursor = after;
             response = null;
             pending?.TrySetResult(result);
             pending = null;

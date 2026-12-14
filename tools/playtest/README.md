@@ -22,10 +22,13 @@ python3 scripts/safe-test.py bash -c 'cd tools/playtest && bun run smoke'
 python3 scripts/safe-test.py bash -c 'cd tools/playtest && bun run smoke --board'
 python3 scripts/safe-test.py bash -c 'cd tools/playtest && bun run smoke --history --disconnect'
 python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/playtest.py setup
+python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/playtest.py controller --fixture .lab/ui-fixtures/paired-vagabonds.json
 python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/playtest.py profile --fixture .lab/ui-fixtures/paired-vagabonds.json
 ```
 
 The first three journeys exchange real JSON-RPC messages over stdio. The first checks four humans, two AI, a narrow window, Fill, Keep, Shuffle, Cancel and profiling. The second starts a fresh private table through the waiting room with five AI opponents. The third loads a disposable untimed copy of `.lab/ui-fixtures/paired-vagabonds.json` and closes stdin while the client is open. To create that optional fixture, pass a six-seat native paired Vagabond configuration to `scripts/test-native-configuration.py` with `--export-checkpoint .lab/ui-fixtures/paired-vagabonds.json` under the test wrapper.
+
+The controller journey supplies simulated Steam launch arguments to the isolated launcher, then feeds individual button edges from an unattached InControl device into Six Player. It also sends real keyboard and pointer events on the private Xvfb display. Check the focus outline, the overlay fallback, the last lineup row, a return from a confirmation and the transition back to the board. The launcher must stay alive until the client quits. This test does not attach a physical pad, contact a friend or open Steam on the desktop.
 
 Review the PNGs in the run directory printed by the wrapper. Each studio PNG has a JSON record of the screen, frame, detected controls and layout findings. Check actual pixels for fading controls, overlap, hover cards, contrast, word wrapping and partially drawn transitions. A clean list of findings covers only measured invariants. Screenshots, logs and new board saves can contain private information. Keep them in the ignored lab directory.
 

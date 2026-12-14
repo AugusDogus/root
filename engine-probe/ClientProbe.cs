@@ -96,7 +96,10 @@ public sealed class ClientProbe : MonoBehaviour
                 Log.LogInfo("Skipped earlier setup replay through the native replay control");
             }
         }
-        if (elapsed > 45 && submitted == false && client?.Offer is { Targets.Length: > 0 } offer)
+        // A slow board may still be processing its first rejoin at 45s.
+        // Submit against the recovered offer, never the interrupted one.
+        if (elapsed > 45 && !submitted && (steamBridge is null || steamBridge.Recoveries > 0) &&
+            client is { ConnectionInterrupted: false, Offer: { Targets.Length: > 0 } offer })
         {
             var responder = UnityEngine.Object.FindObjectOfType<TuberSelectionResponder>();
             var target = new EntityID(offer.Targets[0]);
@@ -157,8 +160,10 @@ public sealed class ClientProbe : MonoBehaviour
         if (elapsed >= 140 || failed)
         {
             var entities = UnityEngine.Object.FindObjectOfType<TuberEntitiesProvider>()?.TuberEntities;
-            var passed = failed == false && entities?.allPlayers.Count == 6 && client?.AcceptedChoices == 1 &&
-                (steamBridge is null || steamBridge.Recovered) &&
+            var lost = steamBridge?.LoseAcknowledgement == true;
+            var passed = !failed && submitted && entities?.allPlayers.Count == 6 && client is not null &&
+                client.AcceptedChoices == (lost ? 0 : 1) && !client.ConnectionInterrupted &&
+                (steamBridge is null || steamBridge.Recoveries >= (lost ? 2 : 1)) &&
                 submittedCounter is int previous && (client.Offer is null || client.Offer.Counter != previous);
             var output = Path.GetFullPath(Path.Combine(BepInEx.Paths.GameRootPath, "..", "results", "client-probe"));
             Directory.CreateDirectory(output);
@@ -167,8 +172,10 @@ public sealed class ClientProbe : MonoBehaviour
                 status = passed ? "passed" : "failed", scene = SceneManager.GetActiveScene().name,
                 players = entities?.allPlayers.Count, submitted, received = client?.ReceivedMessages,
                 accepted = client?.AcceptedChoices, prompt = client?.Offer?.Prompt, counter = client?.Offer?.Counter,
+                renderedRiverfolk = steamBridge is null ? null : RiverfolkStacks(), boardReopens = client?.BoardReopens,
+                nextSelectionReady = UnityEngine.Object.FindObjectOfType<TuberSelectionResponder>()?.HasSelection,
                 submittedCounter, submittedPrompt, submittedTarget,
-                reconnected = steamBridge?.Recovered,
+                reconnected = steamBridge?.Recoveries > 0, recoveries = steamBridge?.Recoveries,
                 localAccount = entities?.GetActiveLocalPlayerID()?.ToString()
             }, new JsonSerializerOptions { WriteIndented = true }));
             finished = true;
@@ -177,5 +184,13 @@ public sealed class ClientProbe : MonoBehaviour
             Application.Quit(passed ? 0 : 1);
         }
     }
+    // The server's next counter can be correct while an already-open
+    // playmat still displays the pieces from before a reconnect.
+    private static string[] RiverfolkStacks() =>
+        UnityEngine.Object.FindObjectsOfType<lotus.UnitView>()
+            .Where(stack => stack.name == "P_Strat_RiverfolkWarriorCount(Clone)")
+            .Select(stack => stack.GetComponentInChildren<tuber.client.match.dataRenderers.StackCountRenderer>()?.text?.text ?? "")
+            .ToArray();
+
     public void OnDestroy() => steamBridge?.Dispose();
 }

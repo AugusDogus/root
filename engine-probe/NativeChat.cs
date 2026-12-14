@@ -90,21 +90,26 @@ internal sealed class NativeChat : IDisposable
     public void Update(bool playing)
     {
         if (playing) panels.Update();
-        if (Time.unscaledTime < nextDiscovery) return;
-        nextDiscovery = Time.unscaledTime + 0.5f;
-        foreach (var key in views.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
-            views.Remove(key);
-        foreach (var key in bindings.Where(pair => pair.Value.Provider == null).Select(pair => pair.Key).ToArray())
+        var now = Time.unscaledTime;
+        if (now < nextDiscovery) return;
+        nextDiscovery = now + 0.5f;
+        var boardView = false;
+        foreach (var (key, view) in views)
         {
-            foreach (var pointer in bindings[key].MessagePointers) privateMessages.Remove(pointer);
+            if (view == null) views.Remove(key);
+            else if (playing && view.chatProvider?.TryCast<TuberGameChatProvider>() != null) boardView = true;
+        }
+        foreach (var (key, binding) in bindings)
+        {
+            if (binding.Provider != null) continue;
+            foreach (var pointer in binding.MessagePointers) privateMessages.Remove(pointer);
             bindings.Remove(key);
         }
         // Search the scene only until the provider appears. Checking the
         // cached components still handles native Start replacing Messages.
         // The lobby can survive the transition while its close animation
         // runs. It must not prevent discovery of the new board provider.
-        if (views.Count == 0 || playing && !views.Values.Any(view =>
-                view.chatProvider?.TryCast<TuberGameChatProvider>() != null))
+        if (views.Count == 0 || playing && !boardView)
             foreach (var view in Object.FindObjectsOfType<ChatView>(true))
                 if (view.chatProvider != null && Owns(view.chatProvider)) views[view.Pointer] = view;
         BoundViews = 0;
@@ -131,8 +136,9 @@ internal sealed class NativeChat : IDisposable
 
     private bool AttachView(ChatView view)
     {
-        if (view.chatProvider == null || !IsPrivateKind(view.chatProvider)) return false;
-        var binding = Bind(view.chatProvider);
+        var provider = view.chatProvider;
+        if (provider == null || !bindings.ContainsKey(provider.Pointer) && !IsPrivateKind(provider)) return false;
+        var binding = Bind(provider);
         if (binding.Attached != view.Pointer)
         {
             binding.Attached = view.Pointer;

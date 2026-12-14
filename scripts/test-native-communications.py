@@ -32,6 +32,10 @@ def main():
                     shutil.copy2(output, diagnostics.directory / output.name)
                 assert report['status'] == 'completed', summary
                 assert game.process.returncode == 0, f'Native {mode} process exited {game.process.returncode}: {summary}'
+                if mode == 'timer':
+                    groups = [item for item in report['simultaneousCoverage']
+                              if item.get('status') == 'constructed-group-restored']
+                    assert len(groups) == 1 and (groups[0]['pending'], groups[0]['cleared'], groups[0]['expired']) == (3, 1, 2)
                 print(json.dumps(summary, indent=2))
         finally:
             game.close()

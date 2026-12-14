@@ -44,6 +44,7 @@ public sealed class NativeTurnTimerProbe : MonoBehaviour
     private object? recoveryChoice;
     private readonly List<string> rejectedTimers = new();
     private readonly List<object> simultaneousCoverage = new();
+    private int[] expiredCounters = Array.Empty<int>();
     public NativeTurnTimerProbe(IntPtr pointer) : base(pointer) { }
 
     public void Start()
@@ -57,6 +58,7 @@ public sealed class NativeTurnTimerProbe : MonoBehaviour
             Directory.CreateDirectory(Path.GetDirectoryName(output) ?? throw new InvalidOperationException("Missing probe output directory."));
             dwd.core.data.ReflectionTypeInitializer.Initialize();
             WriteTimerMethods();
+            recoveryMatch = NativeSimultaneousTimerProbe.Start(output + ".group", out expiredCounters);
             foreach (var mode in new[] { "Live", "Async", tuber_canis.data.TuberMatchTypes.CasualType }.Distinct())
             foreach (var value in new[] { "0", "1", "300" })
             {
@@ -131,8 +133,14 @@ public sealed class NativeTurnTimerProbe : MonoBehaviour
         try
         {
             scheduler?.Tick();
-            recoveryMatch?.Timers.Tick();
+            if (recoveryMatch is { } timed) timed.Timers.Tick(timed);
             var elapsed = Time.realtimeSinceStartup - started;
+            if (phase == Phase.Expiry && elapsed >= 4 && recoveryMatch is { } group)
+            {
+                simultaneousCoverage.Add(NativeSimultaneousTimerProbe.Finish(group, expiredCounters));
+                group.Timers.Stop();
+                recoveryMatch = null;
+            }
             if (phase == Phase.Expiry && elapsed >= 12)
             {
                 scheduler?.Dispose();

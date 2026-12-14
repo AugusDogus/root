@@ -10,14 +10,17 @@
     <Compile Include="../../engine-probe/SupportDiagnostics.cs" Link="SupportDiagnostics.cs" />
     <Compile Include="../../engine-probe/PrivateSession.cs" Link="PrivateSession.cs" />
     <Compile Include="../../engine-probe/SavedMatch.cs" Link="SavedMatch.cs" />
+    <Compile Include="../../engine-probe/CheckpointDocument.cs" Link="CheckpointDocument.cs" />
     <Compile Include="../../engine-probe/AuthorityOwner.cs" Link="AuthorityOwner.cs" />
     <Compile Include="../../engine-probe/AuthorityWire.cs" Link="AuthorityWire.cs" />
+    <Compile Include="../../engine-probe/AuthorityInbox.cs" Link="AuthorityInbox.cs" />
     <Compile Include="../../engine-probe/MatchChat.cs" Link="MatchChat.cs" />
     <Compile Include="../../engine-probe/ChatHistory.cs" Link="ChatHistory.cs" />
     <Compile Include="../../engine-probe/HistoryInk.cs" Link="HistoryInk.cs" />
     <Compile Include="../../engine-probe/PrivateHostClock.cs" Link="PrivateHostClock.cs" />
     <Compile Include="../../engine-probe/SeatHistory.cs" Link="SeatHistory.cs" />
     <Compile Include="../../engine-probe/MatchConnection.cs" Link="MatchConnection.cs" />
+    <Compile Include="../../engine-probe/MenuNavigation.cs" Link="MenuNavigation.cs" />
     <Compile Include="../../engine-probe/MatchLobby.cs" Link="MatchLobby.cs" />
     <Compile Include="../../engine-probe/TablePlayer.cs" Link="TablePlayer.cs" />
     <Compile Include="../../engine-probe/PublicTable.cs" Link="PublicTable.cs" />

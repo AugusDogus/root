@@ -9,7 +9,7 @@ namespace RootEngineProbe;
 // references and fall back to the landing button if a themed sprite is absent.
 internal sealed class NativeMenuView
 {
-    public enum Style { Primary, Secondary, Row, Quiet, Toolbar }
+    public enum Style { Primary, Secondary, Row, Quiet, Toolbar, Danger }
     public static readonly Color Ink = new(.16f, .11f, .08f);
     public static readonly Color Cream = new(1, .97f, .87f);
     private readonly Action<string> onError;
@@ -99,7 +99,7 @@ internal sealed class NativeMenuView
         return item;
     }
 
-    public void Art(string name, float x, float y, float width, float height, Color? tint = null, bool right = false)
+    public Image Art(string name, float x, float y, float width, float height, Color? tint = null, bool right = false)
     {
         var image = Element(name, x, y, width, height, right).AddComponent<Image>();
         if (sprites.TryGetValue(name, out var sprite) && sprite != null)
@@ -110,6 +110,7 @@ internal sealed class NativeMenuView
         else if (!tint.HasValue) image.enabled = false;
         image.color = tint ?? Color.white;
         image.raycastTarget = false;
+        return image;
     }
 
     public void Icon(string name, float x, float y, float size, bool right = false)
@@ -196,11 +197,13 @@ internal sealed class NativeMenuView
         image.sprite = sprites.GetValueOrDefault(sprite) ?? buttonPaper;
         image.type = style == Style.Toolbar ? Image.Type.Simple : Image.Type.Sliced;
         var button = item.AddComponent<Button>();
+        button.navigation = new Navigation { mode = Navigation.Mode.None };
         button.targetGraphic = image;
         var colors = button.colors;
         colors.normalColor = style switch
         {
             Style.Primary => new Color(.92f, .46f, .22f),
+            Style.Danger => new Color(.67f, .26f, .18f),
             Style.Secondary => new Color(.45f, .42f, .52f),
             Style.Quiet => new Color(.51f, .38f, .27f),
             Style.Toolbar => Color.white,

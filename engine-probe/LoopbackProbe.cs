@@ -7,7 +7,7 @@ using BepInEx.Logging;
 
 namespace RootEngineProbe;
 
-// Development transport only. One request per connection, bound to loopback.
+// Private authority. One request per connection, bound to loopback.
 // Native snapshots and validated selection responses are scoped to one seat.
 internal static class LoopbackProbe
 {
@@ -50,81 +50,83 @@ internal static class LoopbackProbe
             var lifetime = int.TryParse(Environment.GetEnvironmentVariable("ROOT_LAB_LIFETIME_SECONDS"), out var seconds)
                 && seconds >= 30 && seconds <= 43200 ? seconds : 300;
             var running = true;
+            using var inbox = new AuthorityInbox(listener);
+            var utf8 = new UTF8Encoding(false, true);
             var savedCursor = host?.Messages.Sum(history => history.Count) ?? 0;
             var playerSession = Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1";
+            Func<ReadOnlyMemory<byte>, (object, bool)> respond = Respond;
             while (running && owner.Alive && (playerSession || elapsed.Elapsed < TimeSpan.FromSeconds(lifetime)))
             {
                 yield return null;
-                host?.Timers.Tick();
+                if (host is { } timed) timed.Timers.Tick(timed);
                 var resigned = host?.CompleteResignation() ?? false;
                 host?.AdvanceAIPlayers(startAi);
-                var currentCursor = host?.Messages.Sum(history => history.Count) ?? 0;
-                if (host is not null && checkpoint is not null && !host.Resigning && (resigned || savedCursor != currentCursor))
+                if (host is not null && checkpoint is not null && !host.Resigning)
                 {
-                    MatchCheckpoint.Save(host, checkpoint);
-                    savedCursor = currentCursor;
+                    var cursor = host.Messages.Sum(history => history.Count);
+                    if (resigned || savedCursor != cursor)
+                    {
+                        MatchCheckpoint.Save(host, checkpoint);
+                        savedCursor = cursor;
+                    }
                 }
-                if (listener.Pending() == false)
-                {
-                    continue;
-                }
-                using var client = listener.AcceptTcpClient();
-                client.ReceiveTimeout = 3000;
-                client.SendTimeout = 5000;
-                using var stream = client.GetStream();
+                // Drain up to six read-only polls within four milliseconds.
+                // Always yield to Unity after a move, join or lobby change.
+                var yieldAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 250;
+                for (var i = 0; i < 6 && Stopwatch.GetTimestamp() < yieldAt; i++)
+                    if (!inbox.Process(respond)) break;
+            }
+
+            (object Reply, bool Poll) Respond(ReadOnlyMemory<byte> bytes)
+            {
                 try
                 {
-                    using var request = JsonDocument.Parse(ReadRequest(stream));
+                    using var request = JsonDocument.Parse(utf8.GetString(bytes.Span));
                     var root = request.RootElement;
-                    object reply;
-                    if (root.ValueKind != JsonValueKind.Object ||
-                        TryString(root, "op", out var op) == false ||
-                        TryString(root, "token", out var token) == false)
-                        reply = Error("InvalidRequest");
-                    else if (op == "shutdown" && token == controlToken)
+                    if (root.ValueKind != JsonValueKind.Object || !TryString(root, "op", out var op) ||
+                        !TryString(root, "token", out var token))
+                        return (Error("InvalidRequest"), false);
+                    if (op == "shutdown" && token == controlToken)
                     {
                         running = false;
-                        reply = new { ok = true };
+                        return (new { ok = true }, false);
                     }
-                    else
+
+                    var seat = Array.IndexOf(tokens, token);
+                    var poll = seat >= 0 && op == "poll" && host is not null;
+                    var reply = seat < 0 ? Error("Unauthorized") : host is not null ? Handle(host, seat, op, root)
+                        : lobby?.Handle(seat, op, root) ?? Error("HostUnavailable");
+                    host ??= lobby?.Started;
+                    activeHost = host;
+                    var choice = op is "targets" or "pass" or "custom" or "prices";
+                    var save = checkpoint is not null && op is not ("poll" or "join" or "ready");
+                    if (host is not null && seat >= 0 && (choice || save))
                     {
-                        var seat = Array.IndexOf(tokens, token);
-                        reply = seat < 0 ? Error("Unauthorized") : host is not null ? Handle(host, seat, op, root)
-                            : lobby?.Handle(seat, op, root) ?? Error("HostUnavailable");
-                        host ??= lobby?.Started;
-                        activeHost = host;
-                        if (host is not null && seat >= 0 && op is "targets" or "pass" or "custom" or "prices")
+                        var outcome = JsonSerializer.SerializeToElement(reply);
+                        var accepted = outcome.GetProperty("ok").GetBoolean();
+                        if (choice && !accepted)
                         {
-                            var outcome = JsonSerializer.SerializeToElement(reply);
-                            if (!outcome.GetProperty("ok").GetBoolean())
-                            {
-                                TryInt(root, "counter", out var counter);
-                                var current = host.Thread.GetCounterForPlayerEntity(host.PlayerAt(seat));
-                                var prompt = host.Thread.HasPendingResponse(current)
-                                    ? host.Thread.GetPlayerPendingResponse(current).Item2.Selection.Prompt.ID : "none";
-                                // Do not log the request: it contains invitation credentials and may contain private cards.
-                                log.LogWarning($"Choice rejected: seat={seat + 1} op={op} counter={counter} current={current} prompt={prompt} error={outcome.GetProperty("error").GetString()}");
-                            }
+                            TryInt(root, "counter", out var counter);
+                            var current = host.Thread.GetCounterForPlayerEntity(host.PlayerAt(seat));
+                            var prompt = host.Thread.HasPendingResponse(current)
+                                ? host.Thread.GetPlayerPendingResponse(current).Item2.Selection.Prompt?.ID ?? "target-only" : "none";
+                            // Do not log the request: it contains invitation credentials and may contain private cards.
+                            log.LogWarning($"Choice rejected: seat={seat + 1} op={op} counter={counter} current={current} prompt={prompt} error={outcome.GetProperty("error").GetString()}");
                         }
-                        if (host is not null && checkpoint is not null && seat >= 0 && !host.Resigning && op is not ("poll" or "join" or "ready") &&
-                            JsonSerializer.SerializeToElement(reply).GetProperty("ok").GetBoolean())
+                        if (accepted && save && checkpoint is not null && !host.Resigning)
                         {
                             try { MatchCheckpoint.Save(host, checkpoint); savedCursor = host.Messages.Sum(history => history.Count); }
-                            catch (Exception error) when (error is IOException or InvalidDataException)
+                            catch (Exception error) when (error is IOException or InvalidDataException or JsonException)
                             {
-                                throw new InvalidOperationException("Checkpoint write failed. Host stopped before acknowledging the move; the previous checkpoint is preserved.", error);
+                                throw new InvalidOperationException("Checkpoint write failed. Host stopped before acknowledging the move. The previous checkpoint is preserved.", error);
                             }
                         }
                     }
-                    WriteReply(stream, reply);
+                    return (reply, poll);
                 }
                 catch (Exception error) when (error is JsonException or DecoderFallbackException or InvalidDataException)
                 {
-                    WriteReply(stream, Error("InvalidRequest"));
-                }
-                catch (IOException error)
-                {
-                    log.LogWarning($"SERVER: client connection ended: {error.GetType().Name}");
+                    return (Error("InvalidRequest"), false);
                 }
             }
             log.LogInfo("SERVER: stopped");
@@ -161,11 +163,15 @@ internal static class LoopbackProbe
         }
         if (op is "poll" or "join")
         {
-            var after = 0;
-            if (op == "poll" && (TryInt(request, "after", out after) == false || after < 0 || after > host.Messages[seat].Count))
-                return Error("InvalidCursor");
             var history = host.Messages[seat];
-            var reset = op == "join" || after < history.First;
+            var after = 0;
+            var resume = op == "join" && request.TryGetProperty("resumeAfter", out _);
+            if ((op == "poll" || resume) &&
+                (!TryInt(request, resume ? "resumeAfter" : "after", out after) || after < 0 || after > history.Count))
+                return Error("InvalidCursor");
+            // A loaded playmat needs its missed movements. When nothing
+            // changed, reissue the pending choice in case a move never arrived.
+            var reset = after < history.First || op == "join" && (!resume || after == history.Count);
             (string[] Messages, int Next) batch;
             try { batch = reset ? (host.Snapshot(seat), history.Count) : history.Read(after); }
             catch (InvalidDataException) when (!reset)
@@ -176,7 +182,7 @@ internal static class LoopbackProbe
                 batch = (host.Snapshot(seat), history.Count);
             }
             var table = host.ReadTable();
-            var unchanged = table.Acknowledged(request, reset);
+            var unchanged = op == "poll" && table.Acknowledged(request, reset);
             return new
             {
                 ok = true,
@@ -192,7 +198,7 @@ internal static class LoopbackProbe
                 tableVersion = table.Version,
                 setup = unchanged ? null : table.Setup,
                 chat = host.Chat.Read(request),
-                initialization = op == "join" || after == 0 ? (JsonElement?)NativeClientConfiguration.Create(host) : null,
+                initialization = reset || after == 0 ? (JsonElement?)NativeClientConfiguration.Create(host) : null,
                 roster = unchanged ? null : table.Players,
                 next = batch.Next,
                 reset,
@@ -290,14 +296,4 @@ internal static class LoopbackProbe
         return root.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out value);
     }
 
-    private static string ReadRequest(NetworkStream stream) =>
-        new UTF8Encoding(false, true).GetString(AuthorityWire.ReadLine(stream, SteamFrames.MaxRequest));
-
-    private static void WriteReply(NetworkStream stream, object reply)
-    {
-        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(reply) + "\n");
-        if (bytes.Length > SteamFrames.MaxResponse)
-            bytes = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"SnapshotTooLarge\"}\n");
-        stream.Write(bytes);
-    }
 }

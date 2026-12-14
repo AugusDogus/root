@@ -1,12 +1,11 @@
 using Canis.json;
 using Canis.json.events;
 using Canis.messages.timer;
+using Canis.messageRouters;
 using Canis.utils.ids;
 using tuber.canis;
 
 namespace RootEngineProbe;
-
-internal sealed record SavedTurnTimer(string Account, string TimerID, string Type, int WaitTime, int TotalTime, long StartedAt, long EndsAt);
 
 // Root owns the turn bank, grace period, cancellation, and timeout-to-AI rule.
 // Keep only the latest display messages so reconnecting clients see its clock.
@@ -16,9 +15,34 @@ internal sealed class NativeTurnTimers
     private readonly Dictionary<string, Dictionary<string, Display>> recipients = new();
     private NativeTimerScheduler? scheduler;
     private readonly Dictionary<(string Timer, string Account), SavedTurnTimer> restored = new();
+    private SavedTurnTimer? groupClock;
 
     public void Attach(TuberMatch match) => scheduler = new NativeTimerScheduler(match);
-    public void Tick() => scheduler?.Tick();
+    public void Tick(HostedMatch host)
+    {
+        scheduler?.Tick();
+        if (groupClock is not { } group) return;
+        // Native ClearSimultaneousTimer sends HideTimer only after the last
+        // response. Clear each finished player's clock for live guests too.
+        var active = false;
+        for (var index = 0; index < host.PlayerCount; index++)
+        {
+            var player = host.PlayerAt(index);
+            var account = player.AccountID.ToString();
+            if (!recipients.TryGetValue(account, out var own) || !own.TryGetValue(account, out var display) ||
+                display.Timer != group.TimerID) continue;
+            if (!player.IsAI && !host.Match.HasResigned(player.AccountID) &&
+                host.Thread.HasPendingResponse(host.Thread.GetCounterForPlayerEntity(player)))
+            {
+                active = true;
+                continue;
+            }
+            var hide = new HideTimer { AccountID = player.AccountID, TimerID = new TimerID(group.TimerID) };
+            foreach (var seat in host.SeatInitialization)
+                host.Match.DispatchMessage(seat.accountID, hide, false);
+        }
+        if (!active) groupClock = null;
+    }
     public void Stop() { scheduler?.Dispose(); scheduler = null; }
 
     public void HideExpiredClock(TuberMatch match, AccountID account)
@@ -40,41 +64,64 @@ internal sealed class NativeTurnTimers
         if (seconds == 0) match.UseTurnTimers = false;
     }
 
-    public string Observe(AccountID recipient, DWDEvent message)
+    public static void RegisterGroupTimers(TuberMatch match)
     {
-        var json = JSON.ToJSON(message, false);
+        if (!match.UseTimers) return;
+        // Root installs only the single-player message names on this local
+        // host. Unregistered group timers fall through as selection replies.
+        var router = match.MessageRouter;
+        var timers = router.subrouters[TimerMessageRouter.SET_TIMER_MSG_NAME];
+        foreach (var name in new[] { TimerMessageRouter.SET_SIMULTANEOUS_TIMER_MSG_NAME, TimerMessageRouter.CLEAR_SIMULTANEOUS_TIMER_MSG_NAME })
+            if (!router.subrouters.ContainsKey(name)) router.InstallSubrouter(name, timers);
+    }
+
+    public string Observe(AccountID recipient, DWDEvent message, TuberMatch match)
+    {
+        var nativeDisplay = message.TryCast<DisplayTimer>();
+        var hide = message.TryCast<HideTimer>();
+        if (nativeDisplay is null && hide is null) return JSON.ToJSON(message, false);
         var account = recipient.ToString();
         if (!recipients.TryGetValue(account, out var timers))
         {
             timers = new();
             recipients.Add(account, timers);
         }
-        if (message.TryCast<DisplayTimer>() is { } nativeDisplay)
+        if (nativeDisplay is not null)
         {
             // Root's timestamp helper encodes local wall-clock ticks. Convert a
             // copy because the same native message is broadcast to every seat.
             var display = PublicClock(nativeDisplay);
             var timerID = display.TimerID.ToString();
             var timedAccount = display.AccountID.ToString();
-            if (restored.TryGetValue((timerID, timedAccount), out var previous))
+            var simultaneous = match.TimerType == "SetSimultaneousTimer";
+            // The native group uses one wait, but samples DateTime.Now
+            // separately for each seat. Publish one deadline to all of them.
+            if (restored.TryGetValue((timerID, timedAccount), out var original))
             {
-                display.StartedAt = previous.StartedAt;
-                display.EndsAt = previous.EndsAt;
-                display.TotalTime = previous.TotalTime;
-                display.WaitTime = previous.WaitTime;
+                display.StartedAt = original.StartedAt;
+                display.EndsAt = original.EndsAt;
+                display.TotalTime = original.TotalTime;
+                display.WaitTime = original.WaitTime;
+            }
+            else if (simultaneous && groupClock is { } clock && clock.TimerID == timerID)
+            {
+                display.StartedAt = clock.StartedAt;
+                display.EndsAt = clock.EndsAt;
             }
             var saved = new SavedTurnTimer(timedAccount, timerID, "", display.WaitTime, display.TotalTime, display.StartedAt, display.EndsAt);
-            json = JSON.ToJSON(display, false);
+            if (simultaneous) groupClock = saved;
+            var json = JSON.ToJSON(display, false);
             timers[timedAccount] = new(timerID, json, display.EndsAt, saved);
+            return json;
         }
-        else if (message.TryCast<HideTimer>() is { } hide)
+        if (hide is not null)
         {
             var id = hide.TimerID.ToString();
             var hiddenAccount = hide.AccountID?.ToString();
             foreach (var key in timers.Where(timer => timer.Value.Timer == id && (hiddenAccount is null || timer.Key == hiddenAccount))
                 .Select(timer => timer.Key).ToArray()) timers.Remove(key);
         }
-        return json;
+        return JSON.ToJSON(message, false);
     }
 
     public static DisplayTimer PublicClock(DisplayTimer native)
@@ -114,7 +161,8 @@ internal sealed class NativeTurnTimers
         var group = groups[0].ToArray();
         var first = group[0];
         if (first.Type is not ("SetTimer" or "SetSimultaneousTimer") || first.Type == "SetTimer" && group.Length != 1 ||
-            group.Any(timer => timer.Type != first.Type || timer.EndsAt != first.EndsAt))
+            group.Any(timer => timer.Type != first.Type || timer.StartedAt != first.StartedAt ||
+                timer.EndsAt != first.EndsAt || timer.WaitTime != first.WaitTime))
             throw new InvalidDataException("Saved timer configuration is invalid. The checkpoint was not changed.");
         var selections = new Il2CppSystem.Collections.Generic.Dictionary<AccountID, Networking.selection.messages.SelectionMessage>();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

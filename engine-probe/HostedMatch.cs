@@ -153,7 +153,7 @@ internal sealed class HostedMatch
         var started = false;
         Il2CppSystem.Action<AccountID, DWDEvent> dispatcher = new Action<AccountID, DWDEvent>((account, message) =>
         {
-            var json = Timers.Observe(account, message);
+            var json = Timers.Observe(account, message, Match);
             if (started && Match.HasResigned(account) &&
                 (message.TryCast<Canis.messages.sequence.SequenceMessage>()?.Msg.TryCast<SelectionMessage>() is not null ||
                  message.TryCast<SelectionMessage>() is not null)) return;
@@ -178,6 +178,7 @@ internal sealed class HostedMatch
         Match.messageActionFactory = new ObfuscatedMessageActionFactory().Cast<IMessageActionFactory>();
         NativePrivateVisibility.Install();
         Match.Start();
+        NativeTurnTimers.RegisterGroupTimers(Match);
         started = true;
         // Native setup supplies stable seats before factions are drafted.
         // Older saves identify seats by faction, including swapped Vagabonds.
@@ -261,7 +262,7 @@ internal sealed class HostedMatch
         var targets = selected[0].TryCast<EntityListTargetInformation>();
         if (targets is null || targets.NumberToSelect != 1)
             return null;
-        return new SelectionOffer(counter, selection.Prompt.ID, selection.SourceID.ToString(),
+        return new SelectionOffer(counter, selection.Prompt?.ID ?? targets.TargetPrompt?.ID ?? nameof(SelectionWithTargetsRequired), selection.SourceID.ToString(),
             targets.ValidTargets.Select(id => id.ToString()).ToArray());
     }
 

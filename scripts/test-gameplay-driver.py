@@ -8,12 +8,41 @@ import random
 import tempfile
 import unittest
 from unittest.mock import patch
-from gameplay_driver import choose, choose_undo, cancel_destination
+from gameplay_driver import choose, choose_undo, cancel_destination, prompt_id
 from gameplay_checks import check_private_snapshots, check_progress, check_victory
 from gameplay_seats import GameplaySeats, Spectator
 from alliance_actions import AllianceActions
 from recovery_checks import crash_test_host
 from test_client_support import prepared_lab
+from expansion_cases import expansion_setup
+
+
+class ExpansionTests(unittest.TestCase):
+    def test_seed_replays_six_distinct_seats_with_compatible_expansions(self):
+        setups = [expansion_setup(seed) for seed in range(256)]
+        self.assertEqual([expansion_setup(seed) for seed in reversed(range(256))], setups[::-1])
+        self.assertGreater(len({frozenset(item['Factions']) for item in setups}), 100)
+        for key, expected in [('Map', range(4)), ('Deck', range(2)), ('AdvancedSetup', [False, True])]:
+            self.assertEqual({setup[key] for setup in setups}, set(expected))
+        for key, expected in [('Hirelings', range(16, 29)), ('Landmarks', range(6)), ('Characters', range(10)),
+                              ('Factions', [0, 1, 2, 3, 5, 6, 7, 8, 9, 14, 15])]:
+            self.assertEqual({value for setup in setups for value in setup[key]}, set(expected))
+        for setup in setups:
+            factions = setup['Factions']
+            self.assertEqual(len(factions), len(set(factions)))
+            self.assertEqual(len(factions), 6)
+            self.assertTrue(5 not in factions or 3 in factions)
+            self.assertEqual([bool(c) for c in setup['Characters']], [f in (3, 5) for f in factions])
+            characters = [c for c in setup['Characters'] if c]
+            self.assertEqual(len(set(characters)), len(characters))
+            self.assertEqual(len(set(setup['Landmarks'])), 2)
+            self.assertNotIn({2: 1, 3: 0}.get(setup['Map']), setup['Landmarks'])
+            self.assertEqual(len(set(setup['Hirelings'])), 3)
+            for faction, hireling in [(0, 16), (1, 17), (2, 18), (3, 19), (5, 19), (6, 24), (7, 25),
+                                      (8, 28), (9, 27), (14, 22), (15, 21)]:
+                if faction in factions:
+                    self.assertNotIn(hireling, setup['Hirelings'])
+        self.assertTrue(any(8 in item['Factions'] and 26 in item['Hirelings'] for item in setups))
 
 
 class PreparedLabTests(unittest.TestCase):
@@ -190,6 +219,38 @@ class SpectatorTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_null_prompt_does_not_hide_a_valid_selection(self):
+        target = {'name': 'EntityListTargetInformation', 'targetPrompt': None, 'overrideKind': None,
+                  'numberToSelect': 1, 'validTargets': ['forest'], 'forced': True}
+        selection = {'name': 'SelectionWithTargetsRequired', 'value': {
+            'counter': 17, 'prompt': None, 'forced': True, 'targetMap': {'source': [target]}}}
+        self.assertEqual(prompt_id(selection), selection['name'])
+        self.assertIsNone(choose_undo(selection))
+        self.assertEqual(choose(selection, random.Random(0), set())['targets'], [{'kind': 'entities', 'values': ['forest']}])
+
+    def test_unavailable_hireling_move_acknowledges_forced_source(self):
+        target = {'name': 'EntityListTargetInformation', 'targetPrompt': {'id': 'prompts.hirelings.forced.move.unavailable'},
+                  'validTargets': [], 'selected': True, 'numberToSelect': 1, 'minimumToSelect': 1, 'forced': False}
+        selection = {'name': 'SelectionWithTargetsRequired', 'value': {
+            'counter': 19, 'forced': True, 'ignoreFirst': True, 'prompt': {'id': 'tuber.canis.actions.RequiredAbilitySelect'},
+            'targetMap': {'hireling': [target]}}}
+        expected = {'counter': 19, 'op': 'targets', 'source': 'hireling', 'targets': [{'kind': 'entities', 'values': []}]}
+        self.assertEqual(choose(selection, random.Random(0), set()), expected)
+        selection['value']['ignoreFirst'] = False
+        selection['value']['targetMap']['undo'] = [{'name': 'EntityListTargetInformation', 'selected': False,
+                                                    'targetPrompt': {'id': 'undoAbility.prompt'}}]
+        self.assertEqual(choose(selection, random.Random(0), set()), expected)
+
+    def test_hireling_with_only_a_target_prompt(self):
+        target = {'name': 'EntityListTargetInformation', 'targetPrompt': {'id': 'prompts.stoic.protector.when.hired'},
+                  'selected': True, 'numberToSelect': 1, 'validTargets': ['forest'], 'forced': True}
+        choice = {'name': 'SelectionWithTargetsRequired',
+                  'value': {'counter': 16, 'forced': True, 'targetMap': {'hireling': [target]}}}
+        self.assertEqual(prompt_id(choice), 'prompts.stoic.protector.when.hired')
+        self.assertIsNone(cancel_destination(choice))
+        self.assertEqual(choose(choice, random.Random(7), set()), {
+            'counter': 16, 'op': 'targets', 'source': 'hireling', 'targets': [{'kind': 'entities', 'values': ['forest']}]})
+
     def test_no_progress_requires_same_seat_and_scores_across_repeated_choices(self):
         recent = deque(maxlen=6)
         for step in range(20):

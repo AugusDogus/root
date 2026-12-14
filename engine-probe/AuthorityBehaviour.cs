@@ -4,7 +4,7 @@ using HarmonyLib;
 
 namespace RootEngineProbe;
 
-// Yield between requests so the native engine's async continuations can run.
+// Yield between actions so the native engine's async continuations can run.
 public sealed class AuthorityBehaviour : MonoBehaviour
 {
     private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Private Authority");

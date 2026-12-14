@@ -11,6 +11,7 @@ import time
 from appimage_package import appimage_name
 from launcher_release import VERSION
 from native_window import NativeWindow
+from steam import APP_ID, discover
 from test_budget import require_test_budget
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -21,9 +22,10 @@ class NativeLauncherSession:
     host = None
     client = None
 
-    def __init__(self, lab, communications=False):
+    def __init__(self, lab, communications=False, steam_wrapper=False):
         self.lab = lab
         self.communications = communications
+        self.steam_wrapper = steam_wrapper
         self.started = None
         self.shutdown_requested = False
         self.launcher = None
@@ -44,9 +46,14 @@ class NativeLauncherSession:
         self.prepare_probe(output, fixture_content)
         self.started = time.time()
         self.log = (self.lab / 'native-launcher-test.log').open('w')
-        self.launcher = subprocess.Popen([*self.command, '--headless',
-                                         '--data', str(self.lab), '--test-menu', 'steam-online-test'],
-                                        stdout=self.log, stderr=subprocess.STDOUT)
+        args = [*self.command, '--headless', '--data', str(self.lab), '--test-menu', 'steam-online-test']
+        env = os.environ.copy()
+        if self.steam_wrapper:
+            # Simulate Steam expanding %command%. The launcher must validate
+            # this path and run only its own isolated copy under Xvfb.
+            args.extend(['--steam', '--', 'proton', 'waitforexitandrun', str(discover().game / 'Root.exe')])
+            env['SteamAppId'] = APP_ID
+        self.launcher = subprocess.Popen(args, env=env, stdout=self.log, stderr=subprocess.STDOUT)
 
         deadline = time.monotonic() + 240
         probe = self.lab / 'client/results/online-setup-probe/communication-state.json'
@@ -137,7 +144,7 @@ class NativeLauncherSession:
         try:
             if self.launcher is None:
                 return
-            if self.launcher.poll() is None:
+            if not self.steam_wrapper and self.launcher.poll() is None:
                 self.launcher.terminate()
                 self.launcher.wait(timeout=30)
             status = self.lab / 'client/session-status.json'
@@ -149,6 +156,8 @@ class NativeLauncherSession:
             while time.monotonic() < deadline:
                 if json.loads(status.read_text())['phase'] == 'stopped':
                     assert not (self.lab / 'host/results/server/endpoint.json').exists(), 'Mod did not clean up its host'
+                    if self.steam_wrapper:
+                        assert self.launcher.wait(timeout=30) == 0, 'Steam wrapper failed to close with Root'
                     return
                 time.sleep(.25)
             raise RuntimeError('The mod did not stop its owned host on quit. The constrained test service will clean up remaining processes.')
@@ -199,8 +208,8 @@ def fixture_save(lab, source, untimed=False):
 
 
 @contextmanager
-def online_session(lab, *, communications=False):
-    session = NativeLauncherSession(lab, communications)
+def online_session(lab, *, communications=False, steam_wrapper=False):
+    session = NativeLauncherSession(lab, communications, steam_wrapper)
     try:
         yield session
         session.check_callbacks()

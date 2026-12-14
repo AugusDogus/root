@@ -16,5 +16,9 @@ internal static class SeatHistoryTests
         catch (ArgumentOutOfRangeException) { }
         history.Add("\"a message larger than the entire history\"");
         if (history.First != history.Count || history.RetainedBytes != 0) throw new Exception("Oversized entry retained");
+        var unicode = new SeatHistory();
+        unicode.Add("\"é\"");
+        if (unicode.RetainedBytes != 9 || unicode.Read(0, 9).Next != 1)
+            throw new Exception("History budget did not count the escaped Unicode bytes and delimiter");
     }
 }

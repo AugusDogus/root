@@ -101,6 +101,13 @@ internal sealed class SteamSockets : IDisposable
             if (ListenerOwners.TryGetValue(info.ListenSocket, out var owner) || ConnectionOwners.TryGetValue(changed, out owner))
                 owner.changes.Enqueue(changed);
         }
+        // Avoid allocating an iterator containing a 696-byte native Info
+        // structure every frame when the connection state has not changed.
+        return changes.IsEmpty ? Array.Empty<(uint, Info)>() : DrainChanges();
+    }
+
+    private IEnumerable<(uint Connection, Info Info)> DrainChanges()
+    {
         while (changes.TryDequeue(out var connection))
         {
             if (!getInfo(api.Sockets, connection, out var info)) continue;

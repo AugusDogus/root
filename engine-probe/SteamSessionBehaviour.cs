@@ -47,7 +47,7 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
                     throw new InvalidOperationException("A match is already starting. Close Root before starting another.");
                 startingHost = session.StartHost(save, setup, initialization);
                 Status("starting");
-            }, () => api?.OverlayEnabled);
+            }, () => invitations);
         }
         Application.targetFrameRate = playerLaunch ? 60 : 20;
         if (!playerLaunch) QualitySettings.SetQualityLevel(0, true);
@@ -120,17 +120,31 @@ public sealed class SteamSessionBehaviour : MonoBehaviour
                 menu?.Connecting("Joining your friends…", "Opening your seat at the table.");
             }
             if (session?.HostExited == true) throw new IOException("The private host exited. Return to the menu to resume your saved match.");
-            host?.Tick();
-            guest?.Tick();
+            using (NativeFrameProfile.Active?.Measure("steam"))
+            {
+                host?.Tick();
+                guest?.Tick();
+            }
             if (guest?.Reconnecting == true)
             {
                 client?.DiscardQueuedMoves();
                 if (!reconnecting) menu?.Connecting("Reconnecting…", "Checking the current board. Your last move will not be repeated.", ReturnHome);
                 reconnecting = true;
             }
-            else if (reconnecting) { reconnecting = false; menu?.ReturnToBoard(); }
             using (NativeFrameProfile.Active?.Measure("client"))
                 client?.Update((float)clock.Elapsed.TotalSeconds);
+            if (client?.ReopeningBoard == true)
+            {
+                if (!reconnecting) menu?.Connecting("Reopening your board…", "Loading the current pieces and turn.", ReturnHome);
+                reconnecting = true;
+                return;
+            }
+            if (reconnecting && guest?.Reconnecting != true && client?.ConnectionInterrupted == false)
+            {
+                reconnecting = false;
+                // LobbyChanged rebuilds its own controls when the reply arrives.
+                if (menu?.IsPlaying == true) menu.ReturnToBoard();
+            }
             if (client is not null && host is not null)
             {
                 hostedSetup = client.Setup;

@@ -1,5 +1,6 @@
 """Read Unity geometry and deliver real pointer input only to the test's Xvfb."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,28 @@ from test_diagnostics import atomic_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'launcher'))
 from test_budget import UNIT, require_test_budget
+
+
+def require_virtual_display():
+    group = Path('/proc/self/cgroup').read_text()
+    display, key = os.environ.get('DISPLAY', ''), os.environ.get('XAUTHORITY', '')
+    if group.strip().endswith('/' + UNIT) and display.startswith(':') and Path(key).is_absolute() and Path(key).is_file():
+        for process in Path('/proc').glob('[0-9]*'):
+            try:
+                if (process / 'comm').read_text().strip() != 'Xvfb' or (process / 'cgroup').read_text() != group:
+                    continue
+                arguments = (process / 'cmdline').read_text().split('\0')
+                # xvfb-run sets the server's XAUTHORITY on Arch and passes
+                # an explicit -auth path on Debian.
+                if '-auth' in arguments:
+                    matches = arguments[arguments.index('-auth') + 1] == key
+                else:
+                    matches = f'XAUTHORITY={key}' in (process / 'environ').read_text().split('\0')
+                if arguments[1] == display and matches:
+                    return
+            except (OSError, UnicodeError, ValueError, IndexError):
+                continue
+    raise RuntimeError('The launcher test needs its own Xvfb display. No input was sent.')
 
 
 def display_environment(lab, proc=Path('/proc')):
@@ -90,6 +113,22 @@ class NativeWindow:
         finally:
             subprocess.run(['xdotool', 'mouseup', '1'], env=self.env, check=True, timeout=5)
         # Moving the pointer before Unity receives the release cancels the click.
+        self.wait_frame(self.frame() + 2)
+
+    def controller_button(self, button):
+        sent = self.command('controller', button=button)
+        self.wait_frame(sent['frame'] + 2)
+
+    def menu_key(self, key):
+        if key not in ('F6', 'Up', 'Down', 'Left', 'Right', 'Return', 'Escape'):
+            raise ValueError('Unsupported menu key. No input was sent.')
+        window = self.window()
+        subprocess.run(['xdotool', 'windowfocus', '--sync', window, 'keydown', key],
+                       env=self.env, check=True, timeout=5)
+        try:
+            self.wait_frame(self.frame() + 2)
+        finally:
+            subprocess.run(['xdotool', 'keyup', key], env=self.env, check=True, timeout=5)
         self.wait_frame(self.frame() + 2)
 
     def frame(self):

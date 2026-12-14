@@ -8,6 +8,7 @@ import socket
 import subprocess
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from selection_messages import latest_selection
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,29 @@ def child(entity, name):
     return next(value for value in entity['children'] if value['entityName'] == name)
 
 
+def interrupt_placement(endpoint, placement, rejoin, offer):
+    # AuthorityWire writes the delimiter separately. Losing only that byte
+    # must leave even a syntactically complete move uncommitted.
+    address = ('127.0.0.1', endpoint['port'])
+    body = json.dumps(placement).encode()
+    with socket.create_connection(address, timeout=10) as dropped:
+        dropped.sendall(body)
+        dropped.shutdown(socket.SHUT_WR)
+        check(dropped.recv(1) == b'', 'An unterminated placement is discarded without an acknowledgement')
+    current = exchange(endpoint, rejoin)
+    check(current['reset'] and current['next'] == rejoin['resumeAfter'] and current['offer'] == offer and
+          latest_selection(current)['value']['counter'] == offer['Counter'],
+          'Rejoining after a dropped placement restores the original playable choice')
+
+    # Stall one copy while a second connection completes the choice. The
+    # late copy must be checked against the new turn when its line finishes.
+    with socket.create_connection(address, timeout=10) as delayed:
+        delayed.sendall(body)
+        check(exchange(endpoint, placement) == {'ok': True}, 'Legal keep placement is accepted through the private transport')
+        delayed.sendall(b'\n')
+        with delayed.makefile('rb') as response:
+            check(json.loads(response.readline(4 * 1024 * 1024)) == {'ok': False, 'error': 'NoSuchSelection'},
+                  'A delayed duplicate cannot commit an accepted placement again')
 
 
 endpoint = None
@@ -96,6 +120,41 @@ with (OUTPUT / 'launch.log').open('w') as log:
             return len(json.dumps(reply, separators=(',', ':')).encode())
         check(size(cached) < size(full) // 2, 'An idle poll is less than half the full table reply')
         print(f"Idle reply with table {size(full)} bytes, acknowledged {size(cached)} bytes", flush=True)
+
+        # A paused sender must not stall clocks and replies for the rest
+        # of the table. Finish its original request after all six polls.
+        with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=10) as paused:
+            message = json.dumps({'op': 'poll', 'token': endpoint['tokens'][5], 'after': clients[5]['next']}).encode()
+            paused.sendall(message[:9])
+            time.sleep(.12)
+            with ThreadPoolExecutor(max_workers=6) as workers:
+                started = time.monotonic()
+                replies = list(workers.map(lambda seat: poll(endpoint, seat, clients[seat]['next']), range(6)))
+                elapsed = time.monotonic() - started
+            check([reply['seat'] for reply in replies] == list(range(6)), 'Concurrent polls keep their own seat')
+            check(elapsed < 2, 'A fragmented request blocked other players for two seconds')
+            paused.sendall(message[9:] + b'\n')
+            with paused.makefile('rb') as reply:
+                check(json.loads(reply.readline())['seat'] == 5, 'A delayed sender completed its original poll')
+            print(f'Six concurrent polls during a partial request finished in {elapsed:.3f}s', flush=True)
+
+        with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=10) as abandoned:
+            abandoned.sendall(b'{"op":')
+        check(table_poll(-1)['ok'], 'A sender leaving midway through a request did not stop the host')
+        # Include the delimiter in the 64 KiB request limit. Use whitespace
+        # padding so the final byte is the only difference between the cases.
+        for valid in (True, False):
+            with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=10) as connection:
+                body = message.ljust(65535, b' ') + (b'\n' if valid else b' ')
+                connection.sendall(body)
+                with connection.makefile('rb') as response:
+                    received = json.loads(response.readline())
+                check(received['ok'] == valid and (valid or received.get('error') == 'InvalidRequest'),
+                      'The request limit includes its line terminator')
+        with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=6) as idle:
+            idle.sendall(message[:1])
+            check(idle.recv(1) == b'', 'An incomplete request closes on the absolute receive deadline')
+        check(table_poll(-1)['ok'], 'The host remains available after an incomplete sender times out')
         guest = endpoint['tokens'][1]
         check(exchange(endpoint, {'op': 'ready', 'token': guest, 'ready': True})['ok'], 'Guest sets ready')
         ready = table_poll(full['tableVersion'])
@@ -130,8 +189,17 @@ with (OUTPUT / 'launch.log').open('w') as log:
         premature_pass = exchange(endpoint, {'op': 'pass', 'token': endpoint['tokens'][0], 'counter': offer['Counter']})
         check(premature_pass == {'ok': False, 'error': 'UnsupportedSelection'}, 'Required setup placements cannot be skipped')
         check(poll(endpoint, 0, clients[0]['next'])['offer']['Counter'] == offer['Counter'], 'Rejected choices preserve the current selection')
-        check(exchange(endpoint, target_choice) == {'ok': True}, 'Legal keep placement is accepted through the private transport')
+        rejoin = {'op': 'join', 'token': endpoint['tokens'][0], 'resumeAfter': clients[0]['next']}
+        interrupt_placement(endpoint, target_choice, rejoin, offer)
         after = poll(endpoint, 0, clients[0]['next'])
+        recovered = exchange(endpoint, rejoin)
+        check(not recovered['reset'] and recovered['messages'] == after['messages'] and
+              recovered['next'] == after['next'], 'A loaded board catches up the missed placement on rejoin')
+        check(exchange(endpoint, {**rejoin, 'resumeAfter': after['next']})['reset'],
+              'A reconnect without new messages restores the pending selection')
+        for cursor in (-1, 'bad', after['next'] + 1):
+            check(exchange(endpoint, {**rejoin, 'resumeAfter': cursor}) == {'ok': False, 'error': 'InvalidCursor'},
+                  'Rejoin cursors must belong to this seat history')
         check(after['offer']['Counter'] != offer['Counter'] and after['offer']['Prompt'].endswith('.Sawmill'), 'Native engine advances to starting sawmill placement')
         check(exchange(endpoint, choice) == {'ok': False, 'error': 'NoSuchSelection'}, 'Replaying a consumed selection is rejected')
         check(exchange(endpoint, {'op': 'poll', 'token': 'invalid', 'after': 0}) == {'ok': False, 'error': 'Unauthorized'}, 'Unknown seat credentials are rejected')

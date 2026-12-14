@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Text;
 using System.Text.Json;
 
 namespace RootEngineProbe;
@@ -19,7 +18,7 @@ internal sealed class SeatHistory : IEnumerable<string>
     {
         // Match the transport serializer, including its escaping of Unicode.
         using var parsed = JsonDocument.Parse(json);
-        var size = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(parsed.RootElement)) + 1;
+        var size = JsonSerializer.SerializeToUtf8Bytes(parsed.RootElement).Length + 1;
         entries.Enqueue((json, size));
         Count = checked(Count + 1);
         bytes += size;

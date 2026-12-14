@@ -24,6 +24,35 @@ internal static class SteamFrames
         return frame;
     }
 
+    internal sealed class Writer
+    {
+        private byte[]? body;
+        private byte[]? frame;
+        private int offset;
+        private uint id;
+        public bool Sending => body is not null;
+        // The SDK can report a full queue across many frames. Advance
+        // only after acceptance and keep the same encoded chunk for retries.
+        public byte[]? Next => body is null ? null : frame ??= Encode(id, body, offset);
+
+        public void Start(uint request, byte[] payload)
+        {
+            if (Sending) throw new InvalidOperationException("A Steam response is already pending.");
+            if (payload.Length is < 1 or > MaxResponse) throw new InvalidDataException("Steam response exceeds 4 MiB.");
+            id = request;
+            body = payload;
+            offset = 0;
+        }
+
+        public void Accept()
+        {
+            if (frame is null || body is null) throw new InvalidOperationException("No Steam frame is pending.");
+            offset += Math.Min(Chunk, body.Length - offset);
+            frame = null;
+            if (offset == body.Length) body = null;
+        }
+    }
+
     internal sealed class Reader
     {
         private readonly int maximum;

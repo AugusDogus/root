@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Native six-seat board and move over Steam P2P, isolated and muted."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 import random
 from pathlib import Path
 import shutil
+import socketserver
 import sys
+import threading
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'launcher'))
@@ -49,7 +51,46 @@ def riverfolk_setup(endpoint):
     raise AssertionError('Riverfolk setup not reached.')
 
 
-def play_guest(installation, lab, endpoint, capture):
+@contextmanager
+def lost_reply(endpoint, *, snapshot_only=False):
+    """Cut one committed move's loopback reply. Keep Steam and the native host real."""
+    operations = []
+    caught_up = []
+
+    class Forward(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.connection.settimeout(10)
+            body = json.loads(self.rfile.readline(65537))
+            if body.get('token') != endpoint['tokens'][5] or body.get('op') not in ('join', 'poll', 'targets'):
+                raise AssertionError('Unexpected private test request')
+            operations.append(body['op'])
+            recovering = body['op'] == 'join' and 'targets' in operations
+            if recovering and snapshot_only:
+                # Simulate a host whose history has expired. Its ordinary
+                # join always sends the current private snapshot.
+                body.pop('resumeAfter', None)
+            result = exchange(endpoint, body)
+            if recovering:
+                caught_up.append(result.get('reset'))
+            if body['op'] == 'targets' and result == {'ok': True}:
+                self.wfile.write(b'{"ok":tr')
+                return
+            self.wfile.write(json.dumps(result).encode() + b'\n')
+
+    with socketserver.TCPServer(('127.0.0.1', 0), Forward) as proxy:
+        thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield {**endpoint, 'port': proxy.server_address[1]}
+        finally:
+            proxy.shutdown()
+            thread.join()
+    assert operations.count('targets') == 1, 'A move was repeated after losing its reply'
+    assert 'join' in operations[operations.index('targets') + 1:], 'Guest missed the post-move rejoin'
+    assert caught_up == [snapshot_only], 'The host did not serve the expected private update or snapshot'
+
+
+def play_guest(installation, lab, endpoint, capture, *, proxy=None):
     before = request(endpoint, 5, 'join')
     config = lab / 'client/steam-config.json'
     evidence = lab / 'client/results/client-probe/test-results.json'
@@ -57,13 +98,16 @@ def play_guest(installation, lab, endpoint, capture):
     last_frame = frame.stat().st_mtime_ns if frame.exists() else None
     evidence.unlink(missing_ok=True)
     with config.open('x') as file:
-        json.dump({'port': endpoint['port'], 'tokens': endpoint['tokens']}, file)
+        json.dump({'port': (proxy or endpoint)['port'], 'tokens': endpoint['tokens'],
+                   'loseAcknowledgement': proxy is not None}, file)
     try:
         with closing(GameProcess(installation, lab / 'client', 'steam-client-probe', headless=True)) as client:
             code = client.process.wait(timeout=420)
             result = json.loads(evidence.read_text())
             assert code == 0 and result['status'] == 'passed' and result['players'] == 6, 'Guest board did not complete'
-            assert result['reconnected'] and result['submitted'] and result['accepted'] == 1
+            assert result['reconnected'] and result['submitted']
+            assert result['accepted'] == (0 if proxy else 1), 'Unexpected number of acknowledged moves'
+            assert result['recoveries'] >= (2 if proxy else 1)
             assert result['submittedCounter'] == before['offer']['Counter']
             assert result['submittedTarget'] in before['offer']['Targets']
             assert frame.stat().st_mtime_ns != last_frame, 'The guest did not capture a new board'
@@ -77,10 +121,20 @@ def play_guest(installation, lab, endpoint, capture):
     target = result['submittedTarget']
     assert [key for key in old if old[key] != new[key]] == [target], 'Unexpected clearing changed'
     assert len(new[target]) == len(old[target]) + 1, 'Expected one Riverfolk warrior'
+    state = next(message['value']['msg']['value'] for message in remote['messages']
+                 if message['name'] == 'SequenceMessage' and message['value']['msg']['name'] == 'SerializedGameState')
+    board = next(entity for entity in state['entities']['children'] if entity['entityName'] == 'Board')
+    owner = remote['roster'][5]['account']
+    stacks = [sum(piece['entityName'] == 'Warrior' and piece['owningPlayerID'] == owner
+                  for piece in node.get('children', [])) for node in board['children']]
+    expected = sorted(str(size) for size in stacks if size)
+    assert expected and sorted(result['renderedRiverfolk']) == expected, (
+        'Guest warrior counts disagree with the saved board', result['renderedRiverfolk'], expected)
+    assert result['nextSelectionReady'], 'The guest cannot make the next placement'
     return result
 
 
-def recover(installation, lab, endpoint, before, save, diagnostics):
+def recover(installation, lab, endpoint, before, save, diagnostics, *, lose_ack, snapshot_only):
     with closing(GameProcess(installation, lab / 'host', 'server', headless=True, save=save, resume=True)) as host:
         with diagnostics.stage('restore six private snapshots and reject stale credentials'):
             restored = host.endpoint()
@@ -92,12 +146,19 @@ def recover(installation, lab, endpoint, before, save, diagnostics):
             check_private_snapshots(restored)
         with diagnostics.stage('rejoin the saved game over Steam and place the second warrior'):
             previous = save.read_bytes()
-            play_guest(installation, lab, restored, save.parent / 'resumed-guest.png')
+            capture = save.parent / 'resumed-guest.png'
+            if lose_ack:
+                with lost_reply(restored, snapshot_only=snapshot_only) as proxy:
+                    guest = play_guest(installation, lab, restored, capture, proxy=proxy)
+            else:
+                guest = play_guest(installation, lab, restored, capture)
             assert save.read_bytes() != previous, 'The next move did not update the save'
             check_private_snapshots(restored)
             board = board_positions(request(restored, 5, 'join'))
             for seat in range(5):
                 assert board_positions(request(restored, seat, 'join')) == board, f'Seat {seat + 1} missed the new board'
+            assert guest['boardReopens'] == int(snapshot_only), 'Unexpected board reloads'
+            return guest
 
 
 def stage_local_build(lab):
@@ -112,8 +173,12 @@ def stage_local_build(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--resume', action='store_true', help='Restart the host, rejoin and submit another native move')
+    parser.add_argument('--lose-ack', action='store_true', help='Truncate the reply after the last placement commits')
+    parser.add_argument('--snapshot-only', action='store_true', help='Simulate expired history after losing the reply')
     parser.add_argument('--prepared-run', help='Use a release-lab prepared in this private test run')
     args = parser.parse_args()
+    if args.snapshot_only and not args.lose_ack:
+        parser.error('--snapshot-only requires --lose-ack')
     require_test_budget()
     os.umask(0o077)
     diagnostics = Diagnostics.from_environment()
@@ -131,14 +196,23 @@ def main():
                 if save:
                     request(endpoint, 5, 'chat', text='Ready to place')
             with diagnostics.stage('interrupt Steam, reconnect and place one warrior'):
-                result = play_guest(installation, lab, endpoint, output / 'initial-guest.png')
+                if args.lose_ack and not args.resume:
+                    with lost_reply(endpoint, snapshot_only=args.snapshot_only) as proxy:
+                        result = play_guest(installation, lab, endpoint, output / 'initial-guest.png', proxy=proxy)
+                    assert result['boardReopens'] == int(args.snapshot_only), 'Unexpected board reloads'
+                else:
+                    result = play_guest(installation, lab, endpoint, output / 'initial-guest.png')
             if save:
                 before = [request(endpoint, seat, 'join') for seat in range(6)]
                 assert all(reply['chat']['Messages'][-1]['Text'] == 'Ready to place' for reply in before)
                 check_private_snapshots(endpoint)
         if save:
-            recover(installation, lab, endpoint, before, save, diagnostics)
-            atomic_json(output / 'steam-recovery.json', dict(status='passed', reconnects=2, acceptedMoves=2,
+            restored = recover(installation, lab, endpoint, before, save, diagnostics,
+                               lose_ack=args.lose_ack, snapshot_only=args.snapshot_only)
+            atomic_json(output / 'steam-recovery.json', dict(status='passed', reconnects=result['recoveries'] + restored['recoveries'],
+                        renderedRiverfolk=restored['renderedRiverfolk'], boardReopens=restored['boardReopens'],
+                        nextSelectionReady=restored['nextSelectionReady'],
+                        acceptedMoves=2, lostAcknowledgements=int(args.lose_ack),
                         restoredSeats=6, staleCredentialsRejected=6, invitationsSent=0, remotePeerTested=False))
         result.update(transport='SteamNetworkingSockets P2P self-connection', remotePeerTested=False,
                       dedicatedProtonPrefixes=True, invitationsSent=0)

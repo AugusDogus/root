@@ -1,6 +1,6 @@
 # Pre-1.0 local playtest
 
-These checks cover the changes in 0.8.2 and 0.8.3. Earlier development packages still used the 0.8.1 version number. They used Root 2.1.5, Steam build 22238765, on Linux with isolated Proton prefixes. Each run ID refers to a private directory under `.lab/test-runs/`. Saves, screenshots and network traces can contain player data. Keep them local.
+These checks cover the changes in 0.8.2 through 0.8.4. Earlier development packages still used the 0.8.1 version number. They used Root 2.1.5, Steam build 22238765, on Linux with isolated Proton prefixes. Each run ID refers to a private directory under `.lab/test-runs/`. Saves, screenshots and network traces can contain player data. Keep them local.
 
 ## Expansion games
 
@@ -185,9 +185,19 @@ Run `20261214T060206Z-014504dd` reproduced the clipped setup screen on 0.8.2. Wh
 
 Run `20261214T061947Z-3ba82b21` packaged both launchers, checked their hashes, tested AppImage replacement and exercised the launcher with installed and fallback artwork. Run `20261214T062232Z-deb9e335` launched the packaged 0.8.3 AppImage on a private Xvfb display. Unity matched the actual window at 1920 × 948, 1280 × 800 and 1920 × 948 again, before accepting each display prompt. Focus stayed on Root. Back, Reset and Create Game remained reachable and Back returned to the main menu. This test used the real Proton client with simulated desktop events.
 
-Run `20261214T062358Z-70ee212c` opened Game Settings, locked a faction in Lineup, applied the six seats and resumed the paired Vagabonds checkpoint. All four layout checks passed. The [README screenshots](screenshots/README.md) use these captures and the launcher prompt from the packaging run.
+Run `20261214T062358Z-70ee212c` opened Game Settings, locked a faction in Lineup, applied the six seats and resumed the paired Vagabonds checkpoint. All four layout checks passed. The [README game screenshots](screenshots/README.md) use these captures.
 
 Run `20261214T062653Z-955cb5bb` passed 98 Python tests, runner isolation, the .NET protocol suite and the shortcut tests with disposable Steam clients on Linux and Windows under Proton. Both launchers kept progress visible until the menu signal and stayed connected until the stand-in game closed.
+
+### 0.8.4 launcher artwork
+
+The first two runs used development builds still labeled 0.8.3. Run `20261214T071318Z-4b4a9321` built both packages. The AppImage passed the [window checks](launcher-ci.md#startup-window) with installed and fallback fonts and logos. Both packages passed the disposable Steam shortcut tests. The Windows installer, license export and uninstall passed under Proton.
+
+Run `20261214T071549Z-b185cd98` opened the Windows prompt and progress window under Proton's Wine on a private display. Both used the installed game fonts and Steam's cached logo. The default and keyboard-selected prompts matched the Linux captures pixel for pixel. The loading screens also matched outside the moving indicator. This check did not start Root or restart Steam.
+
+Run `20261214T072820Z-24f53af3` built 0.8.4, verified both package checksums and passed AppImage replacement and window checks. The [README setup prompt](screenshots/launcher.png) comes from this AppImage. Run `20261214T073117Z-06c46085` passed Windows launcher tests, installation, license export and uninstall under Proton.
+
+The first Windows shortcut test in `20261214T072820Z-24f53af3` selected direct play and timed out on the fixture's unsupported game build. The test now waits for the gold diamonds to move from **Play directly** to **Restart Steam and add** before pressing Enter. Both disposable Steam clients passed in `20261214T073229Z-de88956d`, including shortcut creation, artwork, backup, repeat launches and the handoff to the game. Run `20261214T073309Z-9472ebf6` passed 98 Python tests, runner isolation, Go vet for both platforms and the .NET protocol suite.
 
 ## Checks requiring other hardware or players
 
@@ -258,6 +268,6 @@ python3 scripts/safe-test.py python3 scripts/playtest.py controller --fixture "$
 python3 scripts/safe-test.py python3 scripts/playtest.py profile --fixture "$FIXTURE"
 python3 scripts/safe-test.py python3 scripts/test-native-ui.py --table --history --fixture "$FIXTURE"
 python3 scripts/safe-test.py python3 scripts/test-window-maximize.py
-python3 scripts/safe-test.py python3 scripts/test-launcher-ui.py --appimage dist/RootSixPlayer-0.8.3-x86_64.AppImage --steam "$HOME/.local/share/Steam" --game "$HOME/.local/share/Steam/steamapps/common/Root"
+python3 scripts/safe-test.py python3 scripts/test-launcher-ui.py --appimage dist/RootSixPlayer-0.8.4-x86_64.AppImage --steam "$HOME/.local/share/Steam" --game "$HOME/.local/share/Steam/steamapps/common/Root"
 python3 scripts/safe-test.py bash -c 'env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOMAXPROCS=2 go -C launcher-native test -c -p 1 -o "$ROOT_TEST_RUN_DIR/windows.test.exe" && python3 scripts/test-windows-exe.py --unit-tests "$ROOT_TEST_RUN_DIR/windows.test.exe"'
 ```

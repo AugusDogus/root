@@ -23,7 +23,7 @@ python3 scripts/safe-test.py bash scripts/build-probe.sh
 python3 scripts/safe-test.py python3 scripts/package-launcher.py
 ```
 
-Building the current source produces a per-user Windows NSIS installer and a Linux AppImage. Each contains the native Go launcher, BepInEx, its .NET runtime, matching Unity base libraries, the mod and third-party notices. On Windows, run **Setup** once, then open **Root Six Player** from the Start menu. On Linux, open **RootSixPlayer-0.8.3-x86_64.AppImage**. Both platforms require Steam and Root. Linux also needs Proton Experimental and Steam Linux Runtime 4.
+Building the current source produces a per-user Windows NSIS installer and a Linux AppImage. Each contains the native Go launcher, BepInEx, its .NET runtime, matching Unity base libraries, the mod and third-party notices. On Windows, run **Setup** once, then open **Root Six Player** from the Start menu. On Linux, open **RootSixPlayer-0.8.4-x86_64.AppImage**. Both platforms require Steam and Root. Linux also needs Proton Experimental and Steam Linux Runtime 4.
 
 The launcher discovers Root in Steam, prepares two isolated copies, generates bindings sequentially and opens Root's native menu. A direct launch ends the launcher process once the game opens. With Steam Launch Options the launcher stays open until the game closes. The mod manages the rules host, saved matches and returning to the menu within the running game. Player setup requires no game selector, browser interface or dependency download.
 
@@ -89,7 +89,7 @@ The player icon beside chat opens **Match**. Each row shows a seat's connection 
 
 **Return to menu** closes the current game session and opens the launcher menu again. For hosts, this disconnects guests and keeps the saved match. The completion screen identifies the winner and lets players inspect the final board or return to the menu.
 
-Close the game before updating, then open the new launcher. It replaces only recognized mod files, rolls back failed updates, and preserves saves and the Steam installation. Everyone should use the same release. Source version 0.8.3 uses invitation protocol 6 and writes version 4 saves, including chat history and timer deadlines. It can also read version 1, 2 and 3 saves. **Get updates** opens the repository's releases page.
+Close the game before updating, then open the new launcher. It replaces only recognized mod files, rolls back failed updates, and preserves saves and the Steam installation. Everyone should use the same release. Source version 0.8.4 uses invitation protocol 6 and writes version 4 saves, including chat history and timer deadlines. It can also read version 1, 2 and 3 saves. **Get updates** opens the repository's releases page.
 
 GitHub Actions runs checks on pushes to `main` and pull requests. Manual runs and matching version tags build Windows and Linux player packages. Version tags automatically publish the latest release after all checks, including Windows installation and update tests, pass. See [launcher CI setup](launcher-ci.md) for the one-time Steam login setup. CI downloads Root and generates its build references automatically. Release assets are the Windows Setup executable, Linux AppImage, and checksums. Use the tag workflow for published releases. The older `scripts/release-launcher.py` helper creates draft prereleases from local packages and does not run the hosted checks.
 

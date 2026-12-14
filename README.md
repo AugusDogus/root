@@ -8,12 +8,17 @@ A mod and launcher for private six-player games of [Root](https://store.steampow
 
 **[Download Root Six Player](https://github.com/AugusDogus/root/releases/latest)**
 
+Make sure you're signed in to Steam and have Root installed. The launcher starts the game for you.
+
 | System | Download and run |
 | --- | --- |
 | Windows | Run `RootSixPlayer-…-Setup.exe`, then open **Root Six Player** from the Start menu |
 | Linux | Download `RootSixPlayer-…-x86_64.AppImage`, allow it to run as a program in file properties, then open it |
 
-Open Steam, sign in and close ordinary Root. If the launcher offers to add a [Steam Library shortcut](#steam-overlay-experimental), choose **Restart Steam and add** or **Play directly**. Save any open games before restarting Steam.
+If the launcher offers to add a [Steam Library shortcut](#steam-overlay-experimental), choose how to start.
+
+- **Play directly** opens the game without restarting Steam.
+- **Restart Steam and add** adds Root Six Player to your Library with its own artwork, then opens the game. Save and close any open games first.
 
 ![Root Six Player offering to play directly or restart Steam and add the game and its Library artwork](docs/screenshots/launcher.png)
 
@@ -106,7 +111,7 @@ If something goes wrong, use **Copy diagnostics** in the **Match** menu or on th
 
 ## Playtest status
 
-Friends have played earlier builds between separate Steam accounts on Windows and Linux. The [pre-1.0 report](docs/playtest-pre-1.0.md) covers 0.8.2, 0.8.3 and remaining checks. See the [previous playtest report](docs/playtest-0.8.0.md) for 0.8.0 and 0.8.1.
+Friends have played earlier builds between separate Steam accounts on Windows and Linux. The [pre-1.0 report](docs/playtest-pre-1.0.md) covers 0.8.2 through 0.8.4 and remaining checks. See the [previous playtest report](docs/playtest-0.8.0.md) for 0.8.0 and 0.8.1.
 
 ## Development
 

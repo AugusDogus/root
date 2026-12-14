@@ -1,13 +1,13 @@
 # Screenshots
 
-Captured December 14, 2026 with the packaged 0.8.3 AppImage on Linux. The game
-screens show Root 2.1.5 running through Proton on a private virtual display.
+Captured December 14, 2026 on Linux. The game screens show Root 2.1.5 with
+the 0.8.3 AppImage running through Proton on a private virtual display.
 The board uses a disposable copy of a six-player test match.
 
 | File | Capture |
 | --- | --- |
 | [board.png](board.png) | Mountain map with two Vagabonds, 1920 × 1080. |
-| [launcher.png](launcher.png) | Steam Library setup prompt with the local Steam artwork and installed game font, 800 × 500. The test opens the prompt without restarting Steam. |
+| [launcher.png](launcher.png) | Packaged 0.8.4 AppImage, 800 × 540. The setup prompt uses the Six Player illustration, Steam's cached Root logo and the installed game fonts. The test opens the prompt without restarting Steam. |
 | [setup.png](setup.png) | Six seats after applying a suggested lineup with five AI players, 1280 × 720. |
 | [settings.png](settings.png) | Game Settings for a private table, 1280 × 720. |
 | [lineup.png](lineup.png) | Suggested factions with the third seat locked, 1280 × 720. |

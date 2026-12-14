@@ -92,9 +92,15 @@ both launcher packages, and the native Windows executable smoke test.
 ## Cutting a player release
 
 Update version declarations in the launcher, packager, mod, and `RELEASE.md`
-together. CI rejects a tag that disagrees with these versions. After the reviewed
-commit is on `main`, push its matching version tag. Downloadable artifacts are
-available from the workflow run; the published release holds the same tested files.
+together. CI rejects a tag that disagrees with these versions.
+
+Before tagging, [refresh the README screenshots](screenshots/README.md#refresh-the-screenshots)
+from the packaged build. The launcher displays its version. Review the game
+screens for UI changes and update the captions and capture dates. CI builds
+the packages without opening the game, so it cannot refresh these images.
+
+Push the reviewed commit to `main` and its matching version tag. The workflow
+artifacts and the published release contain the same tested files.
 Use a new version if a release already exists.
 
 Local builds still use `scripts/safe-test.py`. The packaging and CI preparation commands have a

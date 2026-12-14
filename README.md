@@ -13,9 +13,11 @@ A mod and launcher for private six-player games of [Root](https://store.steampow
 | Windows | Run `RootSixPlayer-…-Setup.exe`, then open **Root Six Player** from the Start menu |
 | Linux | Download `RootSixPlayer-…-x86_64.AppImage`, allow it to run as a program in file properties, then open it |
 
-Open Steam, sign in and close ordinary Root. The launcher prepares separate copies for the board and the rules host, then opens the game. First launch can take a few minutes. The progress window stays open while Root loads the main menu. Everyone in a match should use the same release.
+Open Steam, sign in and close ordinary Root. If the launcher offers to add a [Steam Library shortcut](#steam-overlay-experimental), choose **Restart Steam and add** or **Play directly**. Save any open games before restarting Steam.
 
-![The launcher showing six wooden miniatures and the setup progress panel](docs/screenshots/launcher.png)
+![Root Six Player offering to play directly or restart Steam and add the game and its Library artwork](docs/screenshots/launcher.png)
+
+The launcher prepares separate copies for the board and the rules host, then opens the game. First launch can take a few minutes. The progress window stays open while Root loads the main menu. Everyone in a match should use the same release.
 
 ## Requirements
 
@@ -34,7 +36,7 @@ Open Steam, sign in and close ordinary Root. The launcher prepares separate copi
 - In-game chat, turn timers, autosaves, and match recovery.
 - All installed gameplay expansions available in the private playtest.
 
-![Root's game settings with map, deck, timer, AI difficulty, and faction options](docs/screenshots/settings.png)
+![Six Player setup with one human and five AI factions, from Woodland Alliance to Vagabond](docs/screenshots/setup.png)
 
 ## Play with friends
 
@@ -43,6 +45,10 @@ Open Steam, sign in and close ordinary Root. The launcher prepares separate copi
 3. Create the room. Choose **Invite friends**, select an open seat and confirm the Steam friend to invite.
 4. Friends open the launcher and choose **Join friends** before accepting the invitation. Otherwise Steam opens ordinary Root. Each friend chooses a faction in the waiting room and clicks **Join Game**.
 5. Start when all human players have joined and are connected. Keep the host's game running during play.
+
+| Game Settings | Lineup |
+| --- | --- |
+| ![Map, deck, timer, AI difficulty and faction options](docs/screenshots/settings.png) | ![Six suggested factions with Eyrie Dynasties locked for the next shuffle](docs/screenshots/lineup.png) |
 
 ### Steam overlay (experimental)
 
@@ -100,7 +106,7 @@ If something goes wrong, use **Copy diagnostics** in the **Match** menu or on th
 
 ## Playtest status
 
-Friends have played earlier builds between separate Steam accounts on Windows and Linux. The [pre-1.0 report](docs/playtest-pre-1.0.md) covers 0.8.2 and remaining checks. See the [previous playtest report](docs/playtest-0.8.0.md) for 0.8.0 and 0.8.1.
+Friends have played earlier builds between separate Steam accounts on Windows and Linux. The [pre-1.0 report](docs/playtest-pre-1.0.md) covers 0.8.2, 0.8.3 and remaining checks. See the [previous playtest report](docs/playtest-0.8.0.md) for 0.8.0 and 0.8.1.
 
 ## Development
 

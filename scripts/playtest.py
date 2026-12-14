@@ -147,6 +147,38 @@ class Playtest:
         before = self.window.command('resize', width=width, height=height)
         self.log.wait(f'resize {width}x{height}', lambda: self.settled(before['frame'], width, height), timeout=45)
 
+    def screenshots(self):
+        # Keep candidates in the private run until each image has been reviewed.
+        fixture = PROJECT / '.lab/ui-fixtures/paired-vagabonds.json'
+        if not fixture.is_file() or fixture.resolve() != fixture or not self.window.state()['simulatedInvitations']:
+            raise RuntimeError('Screenshots require the isolated client and the paired Vagabonds test fixture.')
+        self.resize(1280, 720)
+        self.window.click_menu('Host a game')
+        self.wait('setup')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsReset')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'GameSettingsButton')
+        self.log.wait('open settings', lambda: self.window.state()['setup']['detailsOpen'], timeout=30)
+        self.measure('settings')
+        self.window.click_button(lambda state: state['setup']['settings']['buttons'], 'Button_Back')
+        self.window.click_menu('Lineup')
+        self.wait('lineup')
+        self.window.click_menu('Fill open seats with AI')
+        self.window.click_menu('Keep 3')
+        self.measure('lineup')
+        self.window.click_menu('Use lineup')
+        self.wait('setup')
+        self.measure('setup')
+        self.window.click_button(lambda state: state['setup']['buttons'], 'P_ui_MenuButtonsBack')
+        self.wait('home')
+        with fixture_save(self.session.lab, fixture, untimed=True) as target:
+            self.window.click_menu('Resume a game')
+            self.wait('saves')
+            open_fixture(self.window, target)
+            self.enter_board()
+            self.resize(1920, 1080)
+            self.window.wait_frame(self.window.frame() + 10, timeout=90)
+            self.measure('board')
+
     def profile(self, checkpoint):
         samples = {}
 
@@ -435,7 +467,7 @@ class Playtest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk', 'profile', 'controller'])
+    parser.add_argument('journey', choices=['menus', 'saves', 'setup', 'lineup', 'talk', 'profile', 'controller', 'screenshots'])
     parser.add_argument('--fixture', type=Path, help='Resume a disposable copy for a board journey')
     args = parser.parse_args()
     if (args.journey in ('talk', 'profile', 'controller')) != (args.fixture is not None):
@@ -453,6 +485,8 @@ def main():
             playtest.setup()
         elif args.journey == 'lineup':
             playtest.lineup()
+        elif args.journey == 'screenshots':
+            playtest.screenshots()
         elif args.journey == 'controller':
             with fixture_save(session.lab, args.fixture, untimed=True) as target:
                 playtest.controller(target)

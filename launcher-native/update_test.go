@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -228,14 +229,28 @@ func TestOldExecutableCacheIsIgnored(t *testing.T) {
 }
 
 func TestInstallerHandoffWaitsForParent(t *testing.T) {
-	command := launcherUpdateCommand("setup.exe", "windows", 123, []string{"--game", "Root"})
+	command := launcherHandoff{executable: "setup.exe"}.command("windows", 123, []string{"--game", "Root"})
 	expected := []string{"setup.exe", "/S", "/UPDATE", "/PARENT=123"}
 	if strings.Join(command.Args, "|") != strings.Join(expected, "|") {
 		t.Fatalf("installer must receive installer flags and parent PID: %v", command.Args)
 	}
-	command = launcherUpdateCommand("Root.AppImage", "linux", 123, []string{"--game", "Root"})
+	command = launcherHandoff{executable: "Root.AppImage"}.command("linux", 123, []string{"--game", "Root"})
 	if strings.Join(command.Args, "|") != "Root.AppImage|--game|Root" {
 		t.Fatal(command.Args)
+	}
+}
+
+func TestSteamUpdateKeepsOnlyVerifiedGame(t *testing.T) {
+	handoff := launcherHandoff{executable: "update", steamGame: "/Steam Library/Root/Root.exe"}
+	launcherFlags := []string{"--steam", "--"}
+	linux := handoff.command("linux", 123, launcherFlags)
+	if strings.Join(linux.Args, "|") != "update|--steam|--|"+handoff.steamGame {
+		t.Fatal(linux.Args)
+	}
+	windows := handoff.command("windows", 123, launcherFlags)
+	if strings.Join(windows.Args, "|") != "update|/S|/UPDATE|/PARENT=123" ||
+		!slices.Contains(windows.Env, steamUpdateGame+"="+handoff.steamGame) {
+		t.Fatal("Setup lost the Steam launch or received launcher arguments")
 	}
 }
 

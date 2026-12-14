@@ -21,6 +21,10 @@ func writeJSON[T any](path string, value T) error {
 }
 
 func atomicWrite(path string, content []byte, mode os.FileMode) error {
+	return checkedWrite(path, content, mode, nil)
+}
+
+func checkedWrite(path string, content []byte, mode os.FileMode, beforeRename func() error) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".root-write-*")
 	if err != nil {
 		return err
@@ -39,6 +43,11 @@ func atomicWrite(path string, content []byte, mode os.FileMode) error {
 	}
 	if err != nil {
 		return err
+	}
+	if beforeRename != nil {
+		if err := beforeRename(); err != nil {
+			return err
+		}
 	}
 	return os.Rename(name, path)
 }

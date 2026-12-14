@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,6 +85,34 @@ func TestLinuxDataLockConflictsAndReleases(t *testing.T) {
 		t.Fatal(err)
 	}
 	last.Close()
+}
+
+func TestLinuxSteamMuteKeepsDisplayAndDisablesWineAudio(t *testing.T) {
+	library, lab := t.TempDir(), t.TempDir()
+	discoveryWrite(t, filepath.Join(library, "steamapps/common/Proton - Experimental/proton"), "fixture")
+	discoveryWrite(t, filepath.Join(library, "steamapps/common/SteamLinuxRuntime_4/_v2-entry-point"), "fixture")
+	inst := Installation{Steam: library, Libraries: []string{library}}
+	for _, muted := range []bool{true, false} {
+		args := gameArguments(lab, "steam-menu", muted, false)
+		env := []string{"DISPLAY=:99", "PULSE_SERVER=desktop", "SDL_AUDIODRIVER=pulseaudio"}
+		cmd, _, err := platformGameCommand(inst, lab, args, env, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(cmd.Env, "DISPLAY=:99") || slices.Contains(cmd.Args, "-noaudio") != muted {
+			t.Fatalf("mute=%t changed the Steam display or lost the Unity sound setting", muted)
+		}
+		want := []string{"WINEDLLOVERRIDES=winhttp=n,b", "PULSE_SERVER=desktop", "SDL_AUDIODRIVER=pulseaudio"}
+		if muted {
+			want = []string{"WINEDLLOVERRIDES=winhttp=n,b;winepulse.drv=d;winealsa.drv=d",
+				"PULSE_SERVER=unix:" + filepath.Join(lab, "no-audio-socket"), "SDL_AUDIODRIVER=dummy"}
+		}
+		for _, item := range want {
+			if !slices.Contains(cmd.Env, item) {
+				t.Errorf("mute=%t missing %s", muted, item)
+			}
+		}
+	}
 }
 
 func TestLinuxHeadlessPlanUsesOwnMutedDisplayAndPrefix(t *testing.T) {

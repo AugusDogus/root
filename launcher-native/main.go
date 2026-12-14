@@ -26,15 +26,27 @@ var embedded embed.FS
 var reportError = showError
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--launcher-steam-prompt" {
+		fmt.Println(steamPromptChild(os.Args[2], os.Args[3]))
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--launcher-progress" {
 		progressChild(os.Args[2], os.Args[3])
 		return
 	}
 	if err := run(); err != nil {
+		var library *libraryLaunch
+		if errors.As(err, &library) {
+			// Steam can start a new copy immediately. Release the lock first.
+			if err = library.start(library.url); err == nil {
+				return
+			}
+			err = fmt.Errorf("The shortcut is installed. Open Steam and choose Root Six Player in your Library: %w", err)
+		}
 		var handoff *launcherHandoff
 		if errors.As(err, &handoff) {
 			// run has closed its progress window and released the data lock.
-			command := launcherUpdateCommand(handoff.executable, runtime.GOOS, os.Getpid(), os.Args[1:])
+			command := handoff.command(runtime.GOOS, os.Getpid(), os.Args[1:len(os.Args)-flag.NArg()])
 			if err = command.Start(); err == nil {
 				_ = command.Process.Release()
 				return
@@ -60,11 +72,27 @@ func run() (result error) {
 	licenseDir := flag.String("licenses", "", "Extract bundled dependency notices and source archives")
 	version := flag.Bool("version", false, "Print launcher version")
 	noUpdate := flag.Bool("no-update", false, "Skip automatic launcher updates for this launch")
+	direct := flag.Bool("direct", false, "Play without setting up or opening a Steam Library shortcut")
+	fromSteam := flag.Bool("steam", false, "Launch from Root's Steam launch options with --steam -- %command%")
+	shortcut := flag.Bool("steam-shortcut", false, "Launch from the separate Root Six Player entry in Steam")
 	flag.Parse()
 	if *headless {
 		reportError = func(message string) { fmt.Fprintln(os.Stderr, message) }
 	}
-	if flag.NArg() != 0 {
+	steamCommand := flag.Args()
+	if source := os.Getenv(steamUpdateGame); runtime.GOOS == "windows" && *noUpdate && !*fromSteam && !*shortcut && flag.NArg() == 0 && source != "" {
+		if source == shortcutFlag {
+			*shortcut = true
+		} else {
+			*fromSteam = true
+			steamCommand = []string{source}
+		}
+	}
+	steamSession := *fromSteam || *shortcut
+	if steamSession && (*prepareOnly || *licenseDir != "" || *version || *direct || (*fromSteam && *shortcut)) {
+		return errors.New("use --steam-shortcut or --steam alone to play through Steam")
+	}
+	if !*fromSteam && flag.NArg() != 0 {
 		return fmt.Errorf("unexpected launcher arguments")
 	}
 	if *version {
@@ -110,6 +138,11 @@ func run() (result error) {
 	if err != nil {
 		return err
 	}
+	if *fromSteam {
+		if err = validateSteamLaunch(inst.Game, os.Getenv("SteamAppId"), steamCommand); err != nil {
+			return err
+		}
+	}
 	if err = prepareOutsideGame(inst.Game, *data); err != nil {
 		return err
 	}
@@ -130,8 +163,16 @@ func run() (result error) {
 	}
 	defer file.Close()
 	log.SetOutput(io.MultiWriter(file, os.Stderr))
+	defer log.SetOutput(os.Stderr)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if desktopLaunch(os.Args[1:], os.Getenv("SteamAppId"), os.Getenv("SteamGameId")) {
+		if stop, err := setupLibrary(ctx, inst, *data); stop {
+			return err
+		} else if err != nil {
+			log.Print("Skipping automatic Steam shortcut. Opening directly: ", err)
+		}
+	}
 	progress := func(message string) { log.Print(message) }
 	var closeWindow func()
 	if !*headless {
@@ -146,7 +187,13 @@ func run() (result error) {
 			return err
 		}
 		if updated != "" {
-			return &launcherHandoff{executable: updated}
+			handoff := &launcherHandoff{executable: updated}
+			if *fromSteam {
+				handoff.steamGame = filepath.Join(inst.Game, "Root.exe")
+			} else if *shortcut {
+				handoff.steamGame = shortcutFlag
+			}
+			return handoff
 		}
 	}
 	if err = Prepare(inst, *data, payload, progress); err != nil {
@@ -170,12 +217,28 @@ func run() (result error) {
 	if err = rememberGame(*data, process); err != nil {
 		return errors.Join(err, process.Close())
 	}
+	if closeWindow == nil && !steamSession {
+		return nil
+	}
+	// Starting Proton or Unity can precede the first game window by many
+	// seconds. Keep the progress indicator running until Root signals readiness.
+	startup, done := context.WithTimeout(ctx, 90*time.Second)
+	err = process.waitForMenu(startup)
+	done()
+	if err != nil {
+		return err
+	}
 	if closeWindow != nil {
 		closeWindow()
-		// Watch only the initial handoff. Root owns the game and its host.
-		startup, done := context.WithTimeout(ctx, 90*time.Second)
-		defer done()
-		return process.waitForMenu(startup)
+	}
+	// Keep Steam's overlay session open until the board exits.
+	if steamSession {
+		select {
+		case <-process.Done():
+			return process.Err()
+		case <-ctx.Done():
+			return nil
+		}
 	}
 	return nil
 }

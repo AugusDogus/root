@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -170,6 +171,15 @@ func platformGameCommand(inst Installation, lab string, args, env []string, head
 	})
 	command := append([]string{runtime, "--verb=waitforexitandrun", "--", filepath.Join(proton, "proton"),
 		"waitforexitandrun", filepath.Join(lab, "game", "Root.exe")}, args...)
+	// A muted Steam shortcut keeps Steam's display. Unity's -noaudio alone
+	// still lets Wine open the physical ALSA playback device.
+	if headless || slices.Contains(args, "-noaudio") {
+		env = replaceEnvironment(env, map[string]string{
+			"SDL_AUDIODRIVER":  "dummy",
+			"PULSE_SERVER":     "unix:" + filepath.Join(lab, "no-audio-socket"),
+			"WINEDLLOVERRIDES": "winhttp=n,b;winepulse.drv=d;winealsa.drv=d",
+		})
+	}
 	if headless {
 		if _, err := exec.LookPath("xvfb-run"); err != nil {
 			return nil, "", errors.New("headless development requires xvfb-run; no game was started")
@@ -182,9 +192,7 @@ func platformGameCommand(inst Installation, lab string, args, env []string, head
 			}
 		}
 		env = replaceEnvironment(clean, map[string]string{
-			"ROOT_FRIENDS_LAUNCHER": "0", "SDL_AUDIODRIVER": "dummy", "SDL_VIDEODRIVER": "x11", "XDG_SESSION_TYPE": "x11",
-			"PULSE_SERVER":          "unix:" + filepath.Join(lab, "no-audio-socket"),
-			"WINEDLLOVERRIDES":      "winhttp=n,b;winepulse.drv=d;winealsa.drv=d",
+			"ROOT_FRIENDS_LAUNCHER": "0", "SDL_VIDEODRIVER": "x11", "XDG_SESSION_TYPE": "x11",
 			"PROTON_ENABLE_WAYLAND": "0", "PROTON_USE_WINED3D": "1", "LIBGL_ALWAYS_SOFTWARE": "1", "LP_NUM_THREADS": "2",
 		})
 		// Leave room for window decorations around a full 1080p client.

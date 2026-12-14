@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-type launcherHandoff struct{ executable string }
+type launcherHandoff struct{ executable, steamGame string }
 
 func (handoff *launcherHandoff) Error() string { return "opening the updated launcher" }
 

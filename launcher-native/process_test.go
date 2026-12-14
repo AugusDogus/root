@@ -54,16 +54,42 @@ func TestGameEnvironmentStripsInheritedLabConfiguration(t *testing.T) {
 	t.Setenv("ROOT_LAB_SAVE_FILE", "/unrelated-save")
 	t.Setenv("ROOT_LAB_TEST_SEED", "unexpected")
 	t.Setenv("ROOT_LAB_MODE", "server")
+	t.Setenv("SteamAppId", "0")
+	t.Setenv("SteamGameId", "9223372036888330240")
+	t.Setenv("SteamOverlayGameId", "9223372036888330240")
+	t.Setenv(steamUpdateGame, "Root.exe")
 	values := make(map[string]string)
 	for _, item := range gameEnvironment("steam-menu", GameOptions{}) {
 		key, value, _ := strings.Cut(item, "=")
 		values[key] = value
 	}
-	if values["ROOT_LAB_MODE"] != "steam-menu" || values["ROOT_LAB_SAVE_FILE"] != "" || values["ROOT_LAB_TEST_SEED"] != "" {
+	if values["ROOT_LAB_MODE"] != "steam-menu" || values["ROOT_LAB_SAVE_FILE"] != "" || values["ROOT_LAB_TEST_SEED"] != "" || values[steamUpdateGame] != "" {
 		t.Fatal("unrelated lab configuration leaked into the launcher")
 	}
-	if values["SteamAppId"] != AppID || values["ROOT_FRIENDS_LAUNCHER"] != "1" {
+	if values["SteamAppId"] != AppID || values["SteamGameId"] != AppID ||
+		values["SteamOverlayGameId"] != "9223372036888330240" || values["ROOT_FRIENDS_LAUNCHER"] != "1" {
 		t.Fatal("launcher identity not set")
+	}
+}
+
+func TestSteamLaunchAcceptsOnlyInstalledRoot(t *testing.T) {
+	installed := filepath.Join(t.TempDir(), "Steam Library", "Root")
+	game := filepath.Join(installed, "Root.exe")
+	other := filepath.Join(t.TempDir(), "Root.exe")
+	discoveryWrite(t, game, "root")
+	discoveryWrite(t, other, "other")
+	for _, args := range [][]string{{game}, {"steam-runtime", "--", "proton", "waitforexitandrun", game, "-silent"}} {
+		if err := validateSteamLaunch(installed, AppID, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{nil, {other}, {"Root.exe"}, {game + ".bak"}} {
+		if err := validateSteamLaunch(installed, AppID, args); err == nil {
+			t.Fatal("accepted a Steam launch without the installed Root executable")
+		}
+	}
+	if err := validateSteamLaunch(installed, "1", []string{game}); err == nil {
+		t.Fatal("accepted a different Steam game")
 	}
 }
 

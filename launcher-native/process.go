@@ -20,6 +20,25 @@ type GameOptions struct {
 
 func validateTestMode(headless bool) error { return checkLaunchBudget(headless) }
 
+// Steam expands %command% differently on Windows and Proton. Verify the
+// installed game but never execute or forward the original command line.
+func validateSteamLaunch(directory, appID string, command []string) error {
+	expected, err := os.Stat(filepath.Join(directory, "Root.exe"))
+	if err != nil {
+		return fmt.Errorf("cannot verify Root.exe in the Steam library: %w", err)
+	}
+	if appID == AppID {
+		for _, arg := range command {
+			if filepath.IsAbs(arg) && strings.EqualFold(filepath.Base(arg), "Root.exe") {
+				if actual, err := os.Stat(arg); err == nil && actual.Mode().IsRegular() && os.SameFile(expected, actual) {
+					return nil
+				}
+			}
+		}
+	}
+	return errors.New("Steam did not supply the installed Root command. Put --steam -- %command% after the quoted launcher path in Root's Launch Options, or open the launcher directly without --steam")
+}
+
 func gameArguments(output, mode string, muted, headless bool) []string {
 	// BepInEx can explicitly allocate a console even for a GUI child process.
 	// Its own command-line override keeps that console disabled in every mode.
@@ -99,7 +118,7 @@ func gameEnvironment(mode string, opts GameOptions) []string {
 	env := make([]string, 0, len(os.Environ())+8)
 	for _, value := range os.Environ() {
 		key, _, _ := strings.Cut(value, "=")
-		if !strings.HasPrefix(strings.ToUpper(key), "ROOT_LAB_") {
+		if !strings.HasPrefix(strings.ToUpper(key), "ROOT_LAB_") && !strings.EqualFold(key, steamUpdateGame) {
 			env = append(env, value)
 		}
 	}

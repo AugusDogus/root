@@ -67,9 +67,6 @@ func (theme *launcherTheme) scenery(bounds image.Rectangle, l launcherLayout) *i
 	}
 	write("Six Player", 47, 256)
 	write("v"+Version, 15, 490)
-	caption := theme.face(l, 17)
-	defer caption.Close()
-	centeredText(canvas, caption, l.point(400, 425), "Root will open when ready.", brownInk)
 	return canvas
 }
 
@@ -79,6 +76,9 @@ func (theme *launcherTheme) paint(canvas *image.RGBA, message string, pulse int)
 	if scene.backdrop == nil || scene.backdrop.Bounds() != bounds {
 		scene.layout = fitLauncher(bounds.Size())
 		scene.backdrop = theme.scenery(bounds, scene.layout)
+		caption := theme.face(scene.layout, 17)
+		centeredText(scene.backdrop, caption, scene.layout.point(400, 425), "Root will open when ready.", brownInk)
+		caption.Close()
 		scene.canvas = nil
 	}
 	l := scene.layout

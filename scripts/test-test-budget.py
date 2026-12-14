@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check resource guards without launching a game or allocating large buffers."""
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -87,6 +88,22 @@ class BudgetTests(unittest.TestCase):
         nested = subprocess.run([sys.executable, str(PROJECT / 'scripts/safe-test.py'), 'true'], capture_output=True)
         self.assertEqual(nested.returncode, 1)
         self.assertIn(b'Another constrained development job', nested.stderr)
+
+    def test_service_blocks_hardware_and_desktop_audio(self):
+        self.assertEqual(os.environ.get('ROOT_FRIENDS_MUTE'), '1')
+        runtime = Path('/run/user') / str(os.getuid())
+        for path in (Path('/dev/snd'), runtime / 'pulse', runtime / 'pipewire-0'):
+            with self.subTest(path=path):
+                self.assertFalse(os.access(path, os.X_OK if path.is_dir() else os.W_OK))
+
+    def test_exposed_audio_stops_launch_before_starting_child(self):
+        supervise = self.supervisor()
+        with tempfile.TemporaryDirectory() as exposed, \
+                patch.dict(supervise.__globals__, AUDIO_PATHS=(Path(exposed),)), \
+                patch('subprocess.Popen') as launch:
+            with self.assertRaisesRegex(RuntimeError, 'audio isolation failed'):
+                supervise(['test-only'])
+        launch.assert_not_called()
 
 
 if __name__ == '__main__':

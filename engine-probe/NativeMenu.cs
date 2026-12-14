@@ -16,6 +16,7 @@ internal sealed class NativeMenu
     private readonly bool playerLaunch = Environment.GetEnvironmentVariable("ROOT_FRIENDS_LAUNCHER") == "1";
     private readonly NativeModalScopes modals = new();
     private readonly NativeMenuNavigation navigation = new();
+    private readonly ProtonWindow? window = ProtonWindow.Create();
     private GameObject? navigationHint;
     private readonly Action<string?, MatchSetup, string?> startHost;
     private readonly NativeOnlineSetupFlow setupMenu;
@@ -109,6 +110,7 @@ internal sealed class NativeMenu
 
     public void Update(float now)
     {
+        window?.Update();
         matchMenu?.Update(now);
         using (NativeFrameProfile.Active?.Measure("chat"))
             chat?.Update(playing);

@@ -22,11 +22,14 @@ python3 scripts/safe-test.py bash -c 'cd tools/playtest && bun run smoke'
 python3 scripts/safe-test.py bash -c 'cd tools/playtest && bun run smoke --board'
 python3 scripts/safe-test.py bash -c 'cd tools/playtest && bun run smoke --history --disconnect'
 python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/playtest.py setup
+python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/test-window-maximize.py
 python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/playtest.py controller --fixture .lab/ui-fixtures/paired-vagabonds.json
 python3 scripts/safe-test.py env ROOT_TEST_LAB_CLIENT=1 python3 scripts/playtest.py profile --fixture .lab/ui-fixtures/paired-vagabonds.json
 ```
 
 The first three journeys exchange real JSON-RPC messages over stdio. The first checks four humans, two AI, a narrow window, Fill, Keep, Shuffle, Cancel and profiling. The second starts a fresh private table through the waiting room with five AI opponents. The third loads a disposable untimed copy of `.lab/ui-fixtures/paired-vagabonds.json` and closes stdin while the client is open. To create that optional fixture, pass a six-seat native paired Vagabond configuration to `scripts/test-native-configuration.py` with `--export-checkpoint .lab/ui-fixtures/paired-vagabonds.json` under the test wrapper.
+
+The maximize test also needs `python-xlib`. It sends the size and maximize flags together on the private Xvfb display to reproduce clipping seen on COSMIC. It compares Unity’s render size with the actual window before accepting Root’s display prompt, checks the three bottom buttons and repeats after restore. Before enabling the fix for another Wine major version, check `WM_WINE_WINDOW_STATE_CHANGED` in Wine’s `include/ntuser.h` and its handler in `dlls/win32u/message.c`.
 
 The controller journey supplies simulated Steam launch arguments to the isolated launcher, then feeds individual button edges from an unattached InControl device into Six Player. It also sends real keyboard and pointer events on the private Xvfb display. Check the focus outline, the overlay fallback, the last lineup row, a return from a confirmation and the transition back to the board. The launcher must stay alive until the client quits. This test does not attach a physical pad, contact a friend or open Steam on the desktop.
 

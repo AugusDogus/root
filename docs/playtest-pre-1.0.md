@@ -1,6 +1,6 @@
 # Pre-1.0 local playtest
 
-These checks cover the changes in 0.8.2. Earlier development packages still used the 0.8.1 version number. They used Root 2.1.5, Steam build 22238765, on Linux with isolated Proton prefixes. Each run ID refers to a private directory under `.lab/test-runs/`. Saves, screenshots and network traces can contain player data. Keep them local.
+These checks cover the changes in 0.8.2 and 0.8.3. Earlier development packages still used the 0.8.1 version number. They used Root 2.1.5, Steam build 22238765, on Linux with isolated Proton prefixes. Each run ID refers to a private directory under `.lab/test-runs/`. Saves, screenshots and network traces can contain player data. Keep them local.
 
 ## Expansion games
 
@@ -179,6 +179,16 @@ Run `20261214T052145Z-816606b1` reproduced the startup flash with the previous A
 
 Run `20261214T052357Z-443e6074` verified release metadata, local asset checksums, 98 Python tests, runner isolation, the .NET protocol suite and the playtest studio. Windows Go tests, installer and uninstall checks passed under Proton. Run `20261214T052457Z-4aa3a5f0` repeated the Steam stress test with the 0.8.2 plugin. Five guests on one Steam account completed 50 simulated moves with no duplicate submissions, recovered 20 snapshots and protected the seat with a pending move. No invitations were sent.
 
+### 0.8.3 release checks
+
+Run `20261214T060206Z-014504dd` reproduced the clipped setup screen on 0.8.2. When the simulated window manager sent the new size and both maximize flags together, Unity rendered 2000 × 1174 inside a 1920 × 948 window. Runs `20261214T060317Z-32d954d4` and `20261214T060741Z-cb238ca1` passed after the Wine 11 X11 fix.
+
+Run `20261214T061947Z-3ba82b21` packaged both launchers, checked their hashes, tested AppImage replacement and exercised the launcher with installed and fallback artwork. Run `20261214T062232Z-deb9e335` launched the packaged 0.8.3 AppImage on a private Xvfb display. Unity matched the actual window at 1920 × 948, 1280 × 800 and 1920 × 948 again, before accepting each display prompt. Focus stayed on Root. Back, Reset and Create Game remained reachable and Back returned to the main menu. This test used the real Proton client with simulated desktop events.
+
+Run `20261214T062358Z-70ee212c` opened Game Settings, locked a faction in Lineup, applied the six seats and resumed the paired Vagabonds checkpoint. All four layout checks passed. The [README screenshots](screenshots/README.md) use these captures and the launcher prompt from the packaging run.
+
+Run `20261214T062653Z-955cb5bb` passed 98 Python tests, runner isolation, the .NET protocol suite and the shortcut tests with disposable Steam clients on Linux and Windows under Proton. Both launchers kept progress visible until the menu signal and stayed connected until the stand-in game closed.
+
 ## Checks requiring other hardware or players
 
 This lab had one signed-in Steam account, no native Windows machine and no physical controller available to the isolated display. The following checks still need volunteers. Use matching packages and a disposable game. Record the build, platform, seat, step and outcome. Keep invitation codes, account details, chat and hands private.
@@ -247,6 +257,7 @@ For the serializer benchmark, append `-- --profile-save PATH` to the .NET comman
 python3 scripts/safe-test.py python3 scripts/playtest.py controller --fixture "$FIXTURE"
 python3 scripts/safe-test.py python3 scripts/playtest.py profile --fixture "$FIXTURE"
 python3 scripts/safe-test.py python3 scripts/test-native-ui.py --table --history --fixture "$FIXTURE"
-python3 scripts/safe-test.py python3 scripts/test-launcher-ui.py --appimage dist/RootSixPlayer-0.8.2-x86_64.AppImage --steam "$HOME/.local/share/Steam" --game "$HOME/.local/share/Steam/steamapps/common/Root"
+python3 scripts/safe-test.py python3 scripts/test-window-maximize.py
+python3 scripts/safe-test.py python3 scripts/test-launcher-ui.py --appimage dist/RootSixPlayer-0.8.3-x86_64.AppImage --steam "$HOME/.local/share/Steam" --game "$HOME/.local/share/Steam/steamapps/common/Root"
 python3 scripts/safe-test.py bash -c 'env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOMAXPROCS=2 go -C launcher-native test -c -p 1 -o "$ROOT_TEST_RUN_DIR/windows.test.exe" && python3 scripts/test-windows-exe.py --unit-tests "$ROOT_TEST_RUN_DIR/windows.test.exe"'
 ```

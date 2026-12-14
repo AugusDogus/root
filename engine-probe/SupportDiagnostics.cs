@@ -10,7 +10,7 @@ internal static class SupportDiagnostics
         int width, int height, bool playing, bool hosting, string screen, bool? steamOverlayEnabled = null,
         bool steamOverlayOpened = false) => JsonSerializer.Serialize(new
         {
-            product = "Root Six Player", version = "0.8.2", supportedBuild = "22238765",
+            product = "Root Six Player", version = "0.8.3", supportedBuild = "22238765",
             platform, gameVersion, unityVersion, width, height, playing, hosting, screen,
             privatePlaytestContent = true, steamOverlayEnabled, steamOverlayOpened
         }, new JsonSerializerOptions { WriteIndented = true });

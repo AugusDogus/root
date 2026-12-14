@@ -7,7 +7,7 @@ import sys
 
 APP_ID = '965580'
 BUILD = '22238765'
-VERSION = '0.8.2'
+VERSION = '0.8.3'
 
 
 @dataclass(frozen=True)

@@ -13,33 +13,41 @@ from native_window import require_virtual_display
 from test_budget import require_test_budget
 
 
+DEFAULT_SIZE = (800, 540)
+# Leave room for the resampling filter below the moving diamond at 480 × 300.
+STATUS_AREA = (120, 416, 680, 470)
+
+
 def watch_window(window, file, size, previous=None):
     from PIL import Image, ImageChops, ImageStat
     deadline = time.monotonic() + 12
     candidate = None
+    with Image.open(PROJECT / 'launcher-native/artwork/launcher/woodland.jpg') as cover:
+        reference = cover.resize((800, round(800 * cover.height / cover.width)))
     while time.monotonic() < deadline:
         subprocess.run(['import', '-window', window, '-limit', 'thread', '1', str(file)], check=True, timeout=10)
         with Image.open(file) as image:
             if image.size == size:
-                scale = min(image.width / 800, image.height / 500)
-                x = (image.width - 800 * scale) / 2
-                y = (image.height - 500 * scale) / 2
-                frame = image.convert('RGB').crop((x, y, image.width - x, image.height - y)).resize((800, 500))
-                paper = frame.crop((150, 360, 650, 406))
-                title = frame.crop((263, 212, 537, 276))
+                scale = min(image.width / DEFAULT_SIZE[0], image.height / DEFAULT_SIZE[1])
+                x = (image.width - DEFAULT_SIZE[0] * scale) / 2
+                y = (image.height - DEFAULT_SIZE[1] * scale) / 2
+                frame = image.convert('RGB').crop((x, y, image.width - x, image.height - y)).resize(DEFAULT_SIZE)
+                paper = frame.crop(STATUS_AREA)
                 # X can report the new size while the old, clipped frame is
-                # still visible. Check both edges of the green sign, both
+                # still visible. Check the Six Player logo, the six faces, both
                 # paper margins and two successive, identical text regions.
-                def green(x):
-                    r, g, b = ImageStat.Stat(frame.crop((x, 212, x + 15, 254))).mean
-                    return g > r + 20 and g > b + 10
+                faces = (354, 20, 788, 362)
+                diff = ImageChops.difference(frame.crop(faces), reference.crop(faces))
+                logo = frame.crop((25, 104, 325, 175)).convert('L')
+                ribbon = frame.crop((45, 204, 309, 228))
 
                 def light(x):
-                    return min(ImageStat.Stat(frame.crop((x, 383, x + 18, 419))).mean) > 125
+                    return min(ImageStat.Stat(frame.crop((x, 423, x + 18, 459))).mean) > 160
 
                 changed = previous is None or ImageChops.difference(paper, previous).getbbox()
-                if (green(267) and green(520) and light(95) and light(686)
-                        and min(ImageStat.Stat(paper).stddev) > 12 and max(ImageStat.Stat(title).stddev) > 24 and changed):
+                if (max(ImageStat.Stat(diff).mean) < 25 and sum(logo.histogram()[200:]) > 3500
+                        and ImageStat.Stat(ribbon).mean[0] > 140 and light(95) and light(686)
+                        and min(ImageStat.Stat(paper).stddev) > 12 and changed):
                     if candidate is not None and not ImageChops.difference(paper, candidate).getbbox():
                         return frame
                     candidate = paper
@@ -62,7 +70,7 @@ def find_window(child, name):
             windows = []
             for candidate in result.stdout.split():
                 geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', candidate], text=True)
-                if 'WIDTH=800\n' in geometry and 'HEIGHT=500\n' in geometry:
+                if f'WIDTH={DEFAULT_SIZE[0]}\n' in geometry and f'HEIGHT={DEFAULT_SIZE[1]}\n' in geometry:
                     windows.append(candidate)
             if not windows:
                 time.sleep(0.1)
@@ -80,9 +88,9 @@ def find_window(child, name):
 def check_steam_prompt(command, name, game, steam, output):
     # Invoke only the choice window. It has no access to the client's commands.
     for label, size, keys, expected in [
-        ('default', (800, 500), ['Return'], 'direct'),
-        ('keyboard', (800, 500), ['Tab', 'Return'], 'add'),
-        ('cancel', (800, 500), ['Right', 'Escape'], 'cancel'),
+        ('default', DEFAULT_SIZE, ['Return'], 'direct'),
+        ('keyboard', DEFAULT_SIZE, ['Return'], 'add'),
+        ('cancel', DEFAULT_SIZE, ['Right', 'Escape'], 'cancel'),
         ('compact', (480, 300), [], 'direct'),
         ('wide', (1200, 650), [], 'add'),
     ]:
@@ -90,15 +98,17 @@ def check_steam_prompt(command, name, game, steam, output):
                                  stdout=subprocess.PIPE, text=True)
         try:
             window = find_window(child, name)
-            if size != (800, 500):
+            if size != DEFAULT_SIZE:
                 subprocess.run(['xdotool', 'windowsize', window, *map(str, size)], check=True, timeout=5)
+            if label == 'keyboard':
+                subprocess.run(['xdotool', 'windowfocus', '--sync', window, 'key', 'Tab'], check=True, timeout=5)
             watch_window(window, output / f'{name}-steam-{label}.png', size)
             if keys:
                 subprocess.run(['xdotool', 'windowfocus', '--sync', window, 'key', *keys], check=True, timeout=5)
             else:
-                scale = min(size[0] / 800, size[1] / 500)
-                x = round(size[0] / 2 + (-150 if expected == 'direct' else 108) * scale)
-                y = round(size[1] / 2 + 160 * scale)
+                scale = min(size[0] / DEFAULT_SIZE[0], size[1] / DEFAULT_SIZE[1])
+                x = round(size[0] / 2 + (-162 if expected == 'direct' else 128) * scale)
+                y = round(size[1] / 2 + 204 * scale)
                 subprocess.run(['xdotool', 'mousemove', '--window', window, str(x), str(y), 'click', '1'],
                                check=True, timeout=5)
             choice, _ = child.communicate(timeout=5)
@@ -144,13 +154,14 @@ def main():
                 child.stdin.write(message + '\n')
                 child.stdin.flush()
                 time.sleep(0.15)
-                frame = watch_window(window, output / f'{name}-{label}.png', (800, 500), previous)
-                previous = frame.crop((150, 360, 650, 406))
+                frame = watch_window(window, output / f'{name}-{label}.png', DEFAULT_SIZE, previous)
+                previous = frame.crop(STATUS_AREA)
             time.sleep(0.45)
-            later = watch_window(window, output / f'{name}-pulse.png', (800, 500))
+            later = watch_window(window, output / f'{name}-pulse.png', DEFAULT_SIZE)
             change = ImageChops.difference(frame, later).getbbox()
-            assert change and change[1] >= 334 and change[3] <= 352, ('Unexpected redraw or stalled indicator', change)
-            for label, size in [('scaled', (1200, 750)), ('compact', (480, 300)), ('tall', (600, 680)), ('wide', (1280, 640))]:
+            assert change and change[1] >= 392 and change[3] <= 410, ('Unexpected redraw or stalled indicator', change)
+            for label, size in [('original', (800, 500)), ('scaled', (1200, 750)), ('compact', (480, 300)),
+                                ('tall', (600, 680)), ('wide', (1280, 640))]:
                 subprocess.run(['xdotool', 'windowsize', window, *map(str, size)], check=True, timeout=5)
                 frame = watch_window(window, output / f'{name}-{label}.png', size)
             for label, message in [('update', 'Downloading Root Six Player 0.9.0 (65%)'),
@@ -158,7 +169,7 @@ def main():
                                    ('offline', 'Update unavailable. Opening the installed version.')]:
                 child.stdin.write(message + '\n')
                 child.stdin.flush()
-                frame = watch_window(window, output / f'{name}-{label}.png', size, frame.crop((150, 360, 650, 406)))
+                frame = watch_window(window, output / f'{name}-{label}.png', size, frame.crop(STATUS_AREA))
             child.stdin.close()
             if child.wait(timeout=5) != 0:
                 raise RuntimeError('Startup window exited with an error')
@@ -166,7 +177,7 @@ def main():
             if child.poll() is None:
                 child.kill()
                 child.wait()
-    print(f'Steam setup choices, window updates, scaling, fallback artwork, and shutdown passed. Captures: {output}', flush=True)
+    print(f'Steam setup choices, window updates, scaling, cover art, fallback font and shutdown passed. Captures: {output}', flush=True)
 
 
 if __name__ == '__main__':

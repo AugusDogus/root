@@ -6,10 +6,11 @@ The same Windows loader is used with Steam Proton on Linux. Root game files,
 Steam, Proton, and generated game bindings are not distributed in the launcher.
 
 The startup window uses golang.org/x/exp/shiny, x/image, x/mobile, x/sys,
-x/text, and github.com/jezek/xgb under their BSD licenses. The Go Regular
-fallback font is copyright Bigelow & Holmes and uses a BSD license. Their
-notices follow below. Root's font and Steam artwork are read from the player's
-local installation and are not included in this distribution.
+x/text, github.com/jezek/xgb and github.com/pierrec/lz4/v4 under their BSD
+licenses. The Go Regular fallback font is copyright Bigelow & Holmes and uses
+a BSD license. Their notices follow below. Root's fonts and Steam artwork are
+read from the player's local installation and are not included in this
+distribution.
 
 Linux AppImages use the unmodified AppImage type-2 runtime release 20251108,
 commit dd6cebedcbddde9c82f89b011e8e1d40b6e43868. Its MIT license and linked

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -79,7 +80,7 @@ func TestStatusFitsThePanelByPixelWidth(t *testing.T) {
 func TestProgressRepaintMatchesFreshScene(t *testing.T) {
 	missing := t.TempDir()
 	theme := loadLauncherTheme(missing, missing)
-	for _, size := range []image.Point{{800, 500}, {480, 300}, {800, 500}, {520, 645}, {300, 180}, {129, 76}} {
+	for _, size := range []image.Point{{800, 540}, {480, 300}, {800, 500}, {520, 645}, {300, 180}, {129, 76}} {
 		canvas := image.NewRGBA(image.Rectangle{Max: size})
 		theme.paint(canvas, "Preparing your game (1 of 2)…", 0)
 		start := bytes.Clone(canvas.Pix)
@@ -106,21 +107,120 @@ func TestProgressRepaintMatchesFreshScene(t *testing.T) {
 func TestLauncherRendersWithoutGameArt(t *testing.T) {
 	missing := t.TempDir()
 	theme := loadLauncherTheme(missing, missing)
-	if theme.font == nil || theme.forest != nil || theme.logo != nil || theme.shelf == nil {
-		t.Fatal("missing game files must select the bundled font and original artwork")
+	if theme.font == nil || theme.forest != nil || theme.cover == nil || theme.paper == nil || theme.direct == nil || theme.add == nil {
+		t.Fatal("missing game files must select the bundled font and Six Player artwork")
 	}
 	for _, dimensions := range []image.Point{{800, 500}, {1200, 750}, {480, 300}} {
 		theme.paint(image.NewRGBA(image.Rectangle{Max: dimensions}), "Finishing setup (1 of 2). This can take a few minutes.", 0)
 	}
 }
 
+func TestLauncherUsesSixPlayerCoverForSetupAndProgress(t *testing.T) {
+	cover := bundledImage("launcher/woodland.jpg")
+	if cover == nil {
+		t.Fatal("the woodland illustration is missing from the launcher")
+	}
+	// At 920 × 621 the illustration is at its native size. Keep all six
+	// faces, including the lowest character's chin, above the paper.
+	faces := image.Rect(405, 0, 920, 414)
+	want := image.NewRGBA(faces)
+	draw.Draw(want, faces, cover, faces.Min, draw.Src)
+	missing := t.TempDir()
+	for _, setup := range []bool{true, false} {
+		theme := loadLauncherTheme(missing, missing)
+		frame := image.NewRGBA(image.Rect(0, 0, 920, 621))
+		if setup {
+			steamPrompt{focus: playDirect}.draw(&theme, frame)
+		} else {
+			theme.paint(frame, "Opening Root...", 0)
+		}
+		got := image.NewRGBA(faces)
+		draw.Draw(got, faces, frame, faces.Min, draw.Src)
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Fatalf("six-player cover missing or cropped (setup=%v)", setup)
+		}
+	}
+}
+
+func TestLauncherShowsCachedRootLogoOrSixPlayerLogo(t *testing.T) {
+	steam := t.TempDir()
+	cache := filepath.Join(steam, "appcache", "librarycache", AppID)
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	size := image.Pt(800, 540)
+	drawHeader := func() *image.RGBA {
+		theme := loadLauncherTheme(steam, steam)
+		return theme.scenery(image.Rectangle{Max: size}, fitLauncher(size))
+	}
+	fallback := drawHeader()
+	logo := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	draw.Draw(logo, image.Rect(0, 19, 160, 71), image.NewUniform(color.White), image.Point{}, draw.Src)
+	var data bytes.Buffer
+	if err := png.Encode(&data, logo); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cache, "logo.png")
+	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cached := drawHeader()
+	if cached.RGBAAt(172, 138) != (color.RGBA{255, 255, 255, 255}) || bytes.Equal(fallback.Pix, cached.Pix) {
+		t.Fatal("the cached Root wordmark should appear above the Six Player ribbon")
+	}
+	for _, frame := range []*image.RGBA{fallback, cached} {
+		var light, red int
+		for y := 85; y < 260; y++ {
+			for x := 30; x < 320; x++ {
+				c := frame.RGBAAt(x, y)
+				if y < 170 && c.R > 200 && c.G > 200 && c.B > 160 {
+					light++
+				}
+				if y > 195 && c.R > 150 && c.G < 100 && c.B < 80 {
+					red++
+				}
+			}
+		}
+		if light < 4500 || red < 3500 {
+			t.Errorf("missing wordmark (%d light pixels) or ribbon (%d red pixels)", light, red)
+		}
+	}
+	if err := os.WriteFile(path, []byte("damaged artwork"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fallback.Pix, drawHeader().Pix) {
+		t.Fatal("bad cached art must restore the bundled logo")
+	}
+}
+
+func TestSteamPromptAlwaysShowsKeyboardChoice(t *testing.T) {
+	missing := t.TempDir()
+	theme := loadLauncherTheme(missing, missing)
+	frame := image.NewRGBA(image.Rect(0, 0, 800, 540))
+	prompt := steamPrompt{focus: addToSteam}
+	prompt.draw(&theme, frame)
+	button := fitLauncher(frame.Bounds().Size()).button(addToSteam)
+	focus := image.NewRGBA(button)
+	draw.Draw(focus, button, frame, button.Min, draw.Src)
+	prompt.hover = playDirect
+	prompt.draw(&theme, frame)
+	got := image.NewRGBA(button)
+	draw.Draw(got, button, frame, button.Min, draw.Src)
+	if !bytes.Equal(got.Pix, focus.Pix) {
+		t.Fatal("hovering over direct play hid the restart action assigned to Enter")
+	}
+	prompt.focus = playDirect
+	prompt.draw(&theme, frame)
+	draw.Draw(got, button, frame, button.Min, draw.Src)
+	if bytes.Equal(got.Pix, focus.Pix) {
+		t.Fatal("moving keyboard focus left did not clear the restart indicator")
+	}
+}
+
 func BenchmarkLauncherPulse(b *testing.B) {
 	missing := b.TempDir()
 	theme := loadLauncherTheme(missing, missing)
-	// Reproduce the Steam cache dimensions with synthetic, non-square art.
-	theme.forest = image.NewRGBA(image.Rect(0, 0, 1920, 620))
-	theme.logo = image.NewNRGBA(image.Rect(0, 0, 1280, 720))
-	buffer := image.NewRGBA(image.Rect(0, 0, 800, 500))
+	buffer := image.NewRGBA(image.Rect(0, 0, launcherWidth, launcherHeight))
 	const status = "Finishing setup (1 of 2). This can take a few minutes."
 	theme.paint(buffer, status, 0)
 	b.ReportAllocs()

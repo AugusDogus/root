@@ -202,7 +202,7 @@ func TestSteamPromptConsent(t *testing.T) {
 	p := steamPrompt{focus: playDirect}
 	layout := launcherLayout{scale: 1}
 	mouseEvent := func(direction mouse.Direction, x float32) libraryAction {
-		return p.pointer(layout, mouse.Event{Button: mouse.ButtonLeft, Direction: direction, X: x, Y: 410})
+		return p.pointer(layout, mouse.Event{Button: mouse.ButtonLeft, Direction: direction, X: x, Y: 474})
 	}
 	if mouseEvent(mouse.DirRelease, 450) != "" || mouseEvent(mouse.DirPress, 450) != "" || mouseEvent(mouse.DirRelease, 200) != "" {
 		t.Fatal("release or drag confirmed a choice")

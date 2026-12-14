@@ -117,32 +117,39 @@ can continue after that timeout. Steam launches keep the parent process
 alive for the overlay until the game exits. Linux uses X11, including XWayland
 on Wayland desktops. No Root process is needed to show the window.
 
-The window reads Root's logo and forest illustration from Steam's artwork
-cache. The original Baskerville font is read from the supported game's
-`resources.assets`, using a pinned byte range and SHA-256 check. Missing artwork
-and a changed font fall back independently to a moonlit forest and the bundled
-Go font. The six wooden pieces, sign and paper come from an original scene
-in [tools/launcher-art](../tools/launcher-art). The launcher caches the scene
-and repaints the small moving indicator separately. Updates to the supported
-game build should recheck the font range. Extracted game assets are never bundled.
+Both windows use a [dusk version of the Six Player illustration](../launcher-native/artwork/launcher/woodland.jpg).
+The launcher places Root's wordmark from Steam's local artwork cache above the
+Six Player ribbon. If the wordmark is missing or unreadable, it uses the
+[shortcut logo](../launcher-native/artwork/steam/logo.png) with its own ribbon.
+The [paper and buttons](../launcher-native/artwork/launcher) scale with the
+illustration from an 800 × 540 layout. Extra space shows a dimmed forest from
+Steam's cache or a generated forest. Only the indicator repaints between
+status updates.
 
-To render the scene locally with Baku 0.5.1, run
-`python3 scripts/safe-test.py python3 scripts/render-launcher-art.py`.
-Pass `--draft` for an 800 × 320 preview. The full render checks the alpha
-channel and margins at 1600 × 640 and writes `shelf.png` inside the private
-run directory. Inspect it before replacing `launcher-native/artwork/shelf.png`.
-Players and CI use the committed PNG directly.
+Root stores Baskerville in `resources.assets` and its Luminari menu lettering
+in `StreamingAssets/aa/StandaloneWindows64/fonts_assets_all.bundle`. The
+launcher verifies the SHA-256 of each font's byte ranges separately before
+parsing the font or decompressing the four LZ4 blocks for the menu lettering.
+Long messages and unsupported characters use the body font, with Go Regular
+as a fallback. No game assets are bundled. For a new game build, recheck
+[the font range](../launcher-native/launcher_theme.go) and [the compressed
+blocks, glyph tables and atlas](../launcher-native/launcher_lettering.go).
 
-To test rendering and shutdown without opening Root:
+The [earlier shelf design](../tools/launcher-art) can still be rendered with
+Baku 0.5.1 using `python3 scripts/safe-test.py python3 scripts/render-launcher-art.py`.
+It is no longer packaged.
+
+To test rendering and shutdown without opening Root, run the following command.
 
 ```sh
 python3 scripts/safe-test.py python3 scripts/test-launcher-ui.py \
   --game '/path/to/steamapps/common/Root' --steam '/path/to/Steam'
 ```
 
-The test creates a dedicated Xvfb display and captures normal, scaled, and
-missing-artwork states under its test-run directory. Windows CI exercises the
-native window lifecycle separately.
+The test captures both windows on a dedicated Xvfb display at several sizes
+with installed and fallback fonts and logos. Check that the menu lettering
+matches Root, the gold diamonds follow keyboard focus and all six characters
+are visible. Windows CI exercises the native window lifecycle separately.
 
 ## Launcher updates
 

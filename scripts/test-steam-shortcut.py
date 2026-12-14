@@ -48,19 +48,37 @@ def launcher_window(platform):
     for window in result.stdout.split():
         geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', window], text=True)
         fields = dict(line.split('=', 1) for line in geometry.splitlines() if '=' in line)
-        if 800 <= int(fields['WIDTH']) <= 860 and 500 <= int(fields['HEIGHT']) <= 575:
+        if 800 <= int(fields['WIDTH']) <= 860 and 540 <= int(fields['HEIGHT']) <= 615:
             return window
     return None
+
+
+def wait_for_focus(window, capture, diamonds):
+    from PIL import Image
+
+    # Wine can accept X focus before the prompt receives keyboard events.
+    # Verify both gold markers on the 800 x 540 client before pressing Enter.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        subprocess.run(['import', '-window', window, '-limit', 'thread', '1', str(capture)],
+                       check=True, timeout=8)
+        with Image.open(capture) as frame:
+            pixels = frame.convert('RGB')
+            if all(pixels.getpixel((x, 474)) == (255, 207, 100) for x in diamonds):
+                return
+        time.sleep(.1)
+    raise TimeoutError(f'{capture.name}: expected keyboard focus markers at {diamonds}')
 
 
 def prompt(process, platform, output):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and process.poll() is None:
         if window := launcher_window(platform):
-            time.sleep(.5)
-            subprocess.run(['import', '-window', window, '-limit', 'thread', '1',
-                            str(output / f'{platform}-restart.png')], check=True, timeout=8)
-            subprocess.run(['xdotool', 'windowfocus', '--sync', window, 'key', 'Tab', 'Return'], check=True, timeout=5)
+            subprocess.run(['xdotool', 'windowfocus', '--sync', window], check=True, timeout=5)
+            wait_for_focus(window, output / f'{platform}-restart.png', (143, 333))
+            subprocess.run(['xdotool', 'key', 'Tab'], check=True, timeout=5)
+            wait_for_focus(window, output / f'{platform}-selected.png', (399, 657))
+            subprocess.run(['xdotool', 'key', 'Return'], check=True, timeout=5)
             return
         time.sleep(.1)
     raise RuntimeError(f'{platform}: no Steam restart prompt appeared')

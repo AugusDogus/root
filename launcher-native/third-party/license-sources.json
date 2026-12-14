@@ -135,6 +135,11 @@
     "sha256": "2566d7f8d69e655b718d344d740ffde59543e6a337abed114b6fbaf6ec4e27f3"
   },
   {
+    "name": "Go-lz4",
+    "url": "https://raw.githubusercontent.com/pierrec/lz4/v4.1.35/LICENSE",
+    "sha256": "6a358d2540ca14048f02d366f23787c0a480157e58f058113f0e27168dd4e447"
+  },
+  {
     "name": "Go-fonts",
     "url": "https://raw.githubusercontent.com/golang/image/v0.25.0/font/gofont/ttfs/README",
     "sha256": "dc588a7ba9130043b67c2380cc03cc6644ed3557f6d5e8589b96acba1c64e343"

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"errors"
 	"fmt"
 	"os"
@@ -9,9 +8,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-//go:embed artwork/steam
-var steamArtwork embed.FS
 
 // Steam names grid files with the unsigned 32-bit shortcut ID, not the
 // 64-bit launch URL. The sidebar also needs an absolute path in shortcuts.vdf.
@@ -73,7 +69,7 @@ func (g steamGrid) missing(id uint32) []gridImage {
 }
 
 func (f gridImage) install() error {
-	content, err := steamArtwork.ReadFile("artwork/steam/" + f.source)
+	content, err := launcherArtwork.ReadFile("artwork/steam/" + f.source)
 	if err != nil {
 		return err
 	}

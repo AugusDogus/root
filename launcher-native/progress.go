@@ -46,7 +46,7 @@ func progressChild(game, steam string) {
 
 func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan struct{}, ready chan<- error) {
 	driver.Main(func(display screen.Screen) {
-		window, err := display.NewWindow(&screen.NewWindowOptions{Width: 800, Height: 500, Title: "Root Six Player"})
+		window, err := display.NewWindow(&screen.NewWindowOptions{Width: launcherWidth, Height: launcherHeight, Title: shortcutName})
 		if err != nil {
 			ready <- err
 			return
@@ -77,7 +77,7 @@ func runProgressWindow(theme launcherTheme, updates <-chan string, stop <-chan s
 		ready <- nil
 		status := "Preparing Root..."
 		pulse := 0
-		dimensions := image.Pt(800, 500)
+		dimensions := image.Pt(launcherWidth, launcherHeight)
 		var buffer, indicator screen.Buffer
 		defer func() {
 			if buffer != nil {

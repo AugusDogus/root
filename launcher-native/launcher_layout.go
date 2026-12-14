@@ -14,6 +14,12 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+const (
+	launcherWidth  = 800
+	launcherHeight = 540
+	panelTop       = launcherHeight - 180
+)
+
 type launcherLayout struct {
 	scale float64
 	x, y  float64
@@ -21,8 +27,8 @@ type launcherLayout struct {
 
 func fitLauncher(size image.Point) launcherLayout {
 	w, h := float64(size.X), float64(size.Y)
-	scale := min(w/800, h/500)
-	return launcherLayout{scale, (w - 800*scale) / 2, (h - 500*scale) / 2}
+	scale := min(w/launcherWidth, h/launcherHeight)
+	return launcherLayout{scale, (w - launcherWidth*scale) / 2, (h - launcherHeight*scale) / 2}
 }
 
 func (l launcherLayout) point(x, y float64) image.Point {

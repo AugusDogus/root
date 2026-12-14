@@ -3,11 +3,11 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"fmt"
 	"image"
 	_ "image/jpeg"
-	"image/png"
+	_ "image/png"
 	"io"
 	"log"
 	"os"
@@ -17,15 +17,20 @@ import (
 	"golang.org/x/image/font/opentype"
 )
 
-//go:embed artwork/shelf.png
-var launcherShelf []byte
+//go:embed artwork/steam artwork/launcher
+var launcherArtwork embed.FS
 
 type launcherTheme struct {
-	shelf  image.Image
-	scene  launcherScene
-	forest image.Image
-	logo   image.Image
-	font   *opentype.Font
+	scene     launcherScene
+	forest    image.Image
+	cover     image.Image
+	logo      image.Image
+	ribbon    image.Image
+	paper     image.Image
+	direct    image.Image
+	add       image.Image
+	font      *opentype.Font
+	lettering *menuLettering
 }
 
 // Root build 22238765 stores its original Baskerville font directly in this
@@ -58,16 +63,42 @@ func loadLauncherTheme(game, steam string) launcherTheme {
 		}
 	}
 	cache := filepath.Join(steam, "appcache", "librarycache")
-	shelf, err := png.Decode(bytes.NewReader(launcherShelf))
+	lettering, err := rootLettering(game)
 	if err != nil {
-		log.Print("The bundled launcher artwork could not be decoded: ", err)
+		log.Print("Using body font for launcher headings: ", err)
+	}
+	logo := cachedRootArt(cache, "logo.png")
+	var ribbon image.Image
+	if logo != nil {
+		ribbon = bundledImage("launcher/ribbon.png")
+	} else {
+		// The shortcut logo already includes the Six Player ribbon.
+		logo = bundledImage("steam/logo.png")
 	}
 	return launcherTheme{
-		shelf:  shelf,
-		font:   face,
-		forest: cachedRootArt(cache, "library_hero.jpg"),
-		logo:   cachedRootArt(cache, "logo.png"),
+		font:      face,
+		lettering: lettering,
+		forest:    cachedRootArt(cache, "library_hero.jpg"),
+		cover:     bundledImage("launcher/woodland.jpg"),
+		logo:      logo,
+		ribbon:    ribbon,
+		paper:     bundledImage("launcher/paper.png"),
+		direct:    bundledImage("launcher/direct.png"),
+		add:       bundledImage("launcher/add.png"),
 	}
+}
+
+func bundledImage(name string) image.Image {
+	data, err := launcherArtwork.ReadFile("artwork/" + name)
+	if err == nil {
+		var pic image.Image
+		pic, _, err = image.Decode(bytes.NewReader(data))
+		if err == nil {
+			return pic
+		}
+	}
+	log.Printf("Could not load bundled artwork %s. Using plain launcher controls: %v", name, err)
+	return nil
 }
 
 func cachedRootArt(cache, name string) image.Image {

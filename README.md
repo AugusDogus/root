@@ -13,7 +13,7 @@ A mod and launcher for private six-player games of [Root](https://store.steampow
 | Windows | Run `RootSixPlayer-…-Setup.exe`, then open **Root Six Player** from the Start menu |
 | Linux | Download `RootSixPlayer-…-x86_64.AppImage`, allow it to run as a program in file properties, then open it |
 
-Open Steam, sign in and close ordinary Root. The launcher prepares separate copies for the board and the rules host, then opens the game. First launch can take a few minutes. Everyone in a match should use the same release.
+Open Steam, sign in and close ordinary Root. The launcher prepares separate copies for the board and the rules host, then opens the game. First launch can take a few minutes. The progress window stays open while Root loads the main menu. Everyone in a match should use the same release.
 
 ![The launcher showing six wooden miniatures and the setup progress panel](docs/screenshots/launcher.png)
 
@@ -44,13 +44,47 @@ Open Steam, sign in and close ordinary Root. The launcher prepares separate copi
 4. Friends open the launcher and choose **Join friends** before accepting the invitation. Otherwise Steam opens ordinary Root. Each friend chooses a faction in the waiting room and clicks **Join Game**.
 5. Start when all human players have joined and are connected. Keep the host's game running during play.
 
+### Steam overlay (experimental)
+
+**Steam friends** opens Friends & Chat from **Join friends** or **Match** when Steam's overlay is available. If it doesn't open, leave the game running and switch to Steam to accept an invitation.
+
+On Windows and native Linux Steam, the launcher can add **Root Six Player** as a separate game in your Library. It includes portrait and wide covers, a banner, a transparent logo and a sidebar icon. Ordinary **Root** keeps its own artwork and launch options.
+
+1. Enable the Steam Overlay in **Steam → Settings → In Game**. Save and close any other games first.
+2. Open the installed Windows launcher or the Linux AppImage. Choose **Restart Steam and add**. The launcher waits for Steam to exit, adds the shortcut and asks Steam to open it. If Steam is already closed and the launcher can identify your profile, it adds the shortcut without a restart prompt.
+3. Next time, open **Root Six Player** from Steam or use the same launcher. Both use the Library entry. Keep the AppImage in place.
+
+Already have a shortcut with blank artwork? Open the updated launcher from outside Steam once. It fills in missing artwork and keeps your custom images and icon.
+
+**Play directly** skips setup for this launch. Escape cancels. You can also start the launcher with `--direct` to skip the shortcut. If the launcher can't identify a profile or finds a conflicting shortcut, it leaves the Library alone. Start Steam and sign in to play directly. Flatpak and Snap installations use direct launch.
+
+Steam's global overlay setting stays under your control. We verified that **Join friends** opens the overlay through the real Linux Steam client. Live activation on Windows still needs testing.
+
+<details>
+<summary>Optional fallback using ordinary Root's Launch Options</summary>
+
+Open **Root → Properties → General → Launch Options**. Keep a copy of any existing options. Enter the full path to the launcher in quotes followed by `--steam -- %command%`. Replace the sample path for your platform below.
+
+| System | Example launch options |
+| --- | --- |
+| Windows | `"C:\Users\Player\AppData\Local\Programs\Root Six Player\RootSixPlayer.exe" --steam -- %command%` |
+| Linux | `"/home/player/Applications/RootSixPlayer.AppImage" --steam -- %command%` |
+
+Use **Play** on ordinary Root in Steam to start the mod. Restore your original launch options to open ordinary Root again.
+
+</details>
+
+### Controller and keyboard
+
+Use the D-pad, left stick or arrow keys to focus a Six Player button. Press the primary button or Enter to select it. Use the secondary button or Escape to go back. On setup, in the lobby and on the board, use View or F6 to open **Lineup**, **Invite friends** or **Match** when visible. Root handles its own setup controls and board actions. Move the mouse to switch back to pointer input.
+
 ## At the table
 
 - Open **Match** with the player icon beside chat in the top right. Click a faction row to inspect its sheet. Choose **Results** after the game to see the final standings again.
 - **Table talk** and **Banter** send a line to everyone when you click it. Choose **Back to table** to leave without sending. **Mute player** hides that player's messages only for you.
 - After a disconnect, let the guest reconnect. The host can use **Manage** to invite them again. **Reassign** invalidates the old invitation. **Resign** permanently hands your faction to the AI.
 - Matches save automatically. The host can choose **Resume a game**, find the match by date, map, deck and turn, then send fresh invitations. **Active turn timers keep running while the host is closed.**
-- If your turn times out, AI takes over your faction. You can still watch moves and use chat, just as you can after resigning. Open **Match** to check who controls each faction.
+- If your individual turn times out, AI takes over your faction. You can still watch moves and use chat, just as you can after resigning. Open **Match** to check who controls each faction. On a shared countdown, Root can make the remaining choices automatically.
 
 ## Updates and troubleshooting
 
@@ -66,7 +100,7 @@ If something goes wrong, use **Copy diagnostics** in the **Match** menu or on th
 
 ## Playtest status
 
-Friends have played earlier builds between separate Steam accounts on Windows and Linux. See the [local playtest report](docs/playtest-0.8.0.md) for the current build and remaining checks.
+Friends have played earlier builds between separate Steam accounts on Windows and Linux. The [pre-1.0 report](docs/playtest-pre-1.0.md) covers 0.8.2 and remaining checks. See the [previous playtest report](docs/playtest-0.8.0.md) for 0.8.0 and 0.8.1.
 
 ## Development
 

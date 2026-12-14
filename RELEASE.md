@@ -1,31 +1,39 @@
-# Root Six Player 0.8.1
+# Root Six Player 0.8.2
 
-Fixed a case where submitting an unavailable Underground Duchy building could
-end the match without a winner. The host now rejects disabled choices and
-keeps the turn open so you can select an available option. This also applies
-to disabled Riverfolk services.
+**Root Six Player now has its own Steam Library entry** with illustrated covers,
+a banner, a logo and a sidebar icon. Your regular Root entry stays unchanged.
+The launcher's progress window stays up while Root loads its main menu.
 
-Close Root and open the 0.8.0 or 0.7.7 launcher to update automatically.
-Existing 0.8.0 saves remain compatible. If you use 0.7.6 or earlier,
-download this release manually. Those versions check the old repository name.
+## What's new
 
-On Windows, run **RootSixPlayer-0.8.1-Setup.exe**, then open **Root Six Player**
-from the Start menu.
+- Open **Steam friends** from **Join friends** or **Match** when the Steam
+  overlay is enabled. You can still switch to Steam if the overlay is unavailable.
+- Navigate Six Player menus with a controller or keyboard. Use **View** or
+  **F6** to open Lineup, Invite friends or Match when available.
+- Reconnecting players catch up on missed moves. If the host no longer has
+  those events, the client reloads the board so pieces appear in the right places.
+- Shared countdowns resume with the original deadline. Each player's clock
+  clears once they answer. Active timers keep running while the host is closed.
+- A slow connection no longer holds up other players' requests. Saving large
+  matches also uses less processing time.
 
-On Linux, download **RootSixPlayer-0.8.1-x86_64.AppImage**, allow it to run as a
-program in file properties, and open it. Keep it in a writable folder for
-automatic updates. If FUSE is unavailable, run it with `--appimage-extract-and-run`.
+## Install or update
 
-Install Root and keep Steam open. Linux also needs Proton Experimental and
-Steam Linux Runtime 4 installed through Steam. First-time setup can take several
-minutes while bindings are generated locally.
+Close Root and open your existing launcher to update from 0.7.7 or later.
+Older versions need a manual download. Existing 0.8.x saves remain compatible.
 
-All players should use the same release. Open the mod before accepting a Steam
-invitation. Active timers continue while the host is closed.
+- **Windows** · Run **RootSixPlayer-0.8.2-Setup.exe**, then open **Root Six Player**
+  from the Start menu.
+- **Linux** · Make **RootSixPlayer-0.8.2-x86_64.AppImage** executable and keep it
+  in a writable folder. Install Proton Experimental and Steam Linux Runtime 4.
+  If FUSE is unavailable, run the AppImage with `--appimage-extract-and-run`.
 
-Shift+Tab may not open the Steam overlay when launched directly. Use **Invite
-friends** in the mod to send invitations.
+For Library setup, sign in to Steam and close other games. Open the updated
+launcher from outside Steam and choose **Restart Steam and add**. Choose
+**Play directly** to skip setup. Automatic setup supports Windows and native
+Linux Steam. Existing custom artwork is preserved.
 
-Requires Root 2.1.5, Steam build 22238765. Private playtest expansion
-choices do not require account unlocks. This does not change purchases or
-ordinary Steam Root. This remains a playtest build.
+Everyone at the table should use the same release. Open **Join friends** before
+accepting an invitation. Requires Root 2.1.5, Steam build 22238765. This is a
+playtest build. Expansion choices in the private game do not change purchases
+or ordinary Root.

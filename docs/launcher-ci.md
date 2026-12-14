@@ -105,8 +105,11 @@ tests retain the desktop resource guards.
 
 Windows and Linux use the same Go-rendered startup window. A short-lived child
 of the launcher owns the native event loop and receives status through stdin.
-It exits when preparation finishes. Linux uses X11, including XWayland on
-Wayland desktops. No Root process is needed to show the window.
+It stays visible after the game process starts until the main menu signals
+readiness, the game exits or the 90-second startup check ends. A slow launch
+can continue after that timeout. Steam launches keep the parent process
+alive for the overlay until the game exits. Linux uses X11, including XWayland
+on Wayland desktops. No Root process is needed to show the window.
 
 The window reads Root's logo and forest illustration from Steam's artwork
 cache. The original Baskerville font is read from the supported game's
